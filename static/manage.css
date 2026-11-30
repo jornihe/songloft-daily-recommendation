@@ -108,7 +108,7 @@ h1 { margin-top: 2px; font-size: clamp(29px, 4vw, 43px); line-height: 1.12; lett
 }
 .search-library h2 { margin-bottom: 10px; font-size: 18px; }
 .search-form { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
-.search-form input, .search-form select {
+.search-form input, #own-playlists {
   min-width: 0;
   padding: 7px 11px;
   border: 1px solid var(--daily-border);
@@ -118,7 +118,8 @@ h1 { margin-top: 2px; font-size: clamp(29px, 4vw, 43px); line-height: 1.12; lett
   font: inherit;
 }
 .search-form input::placeholder { color: var(--daily-muted); }
-.search-form input:focus-visible, .search-form select:focus-visible { outline: 2px solid var(--daily-blue); outline-offset: 2px; }
+.search-form input:focus-visible, #own-playlists:focus-visible { outline: 2px solid var(--daily-blue); outline-offset: 2px; }
+#own-playlists { display: block; width: 100%; }
 #search-feedback { margin-top: 9px; color: var(--daily-muted); font-size: 14px; }
 #search-feedback[data-state="error"] { color: var(--daily-accent); }
 #playlist-feedback { margin: 9px 0 0; }

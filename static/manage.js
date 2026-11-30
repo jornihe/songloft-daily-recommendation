@@ -38,7 +38,6 @@ const playlistTracks = get('playlist-tracks');
 const ownRows = get('playlist-track-rows');
 const playlistTracksInfo = get('playlist-tracks-info');
 const moreTracksButton = get('show-more-tracks');
-const syncButton = get('sync-playlists');
 
 let data;
 let source = 'netease';
@@ -49,7 +48,6 @@ let searchBusy = false;
 let loadingPlaylists = false;
 let loadingRadio = false;
 let playingPlaylist = false;
-let syncingPlaylists = false;
 let trackRequest = 0;
 let selectedTracks = [];
 let visibleTracks = 0;
@@ -161,7 +159,6 @@ function render() {
 function updateButtons() {
   loginButton.disabled = !data || busy;
   refreshButton.disabled = !data?.netease.authorized || busy;
-  syncButton.disabled = !data?.netease.authorized || syncingPlaylists;
   playButton.disabled = busy || (source === 'own'
     ? playlistsSelect.disabled || loadingPlaylists || playingPlaylist
     : source === 'radio' ? !data?.netease.authorized || loadingRadio
@@ -390,31 +387,6 @@ async function loadPlaylistTracks() {
 
 playlistsSelect.addEventListener('change', loadPlaylistTracks);
 moreTracksButton.addEventListener('click', renderPlaylistTracks);
-
-syncButton.addEventListener('click', async () => {
-  if (syncingPlaylists) return;
-  syncingPlaylists = true;
-  updateButtons();
-  showPlaylistStatus('正在同步到首页…');
-  try {
-    let status = await host.apiPost('/netease/playlists/sync', {});
-    while (status.running) {
-      if (status.total) showPlaylistStatus('已同步 ' + status.synced + ' / ' + status.total + ' 个歌单…');
-      // Allow the plugin to sync large lists without holding a browser request open.
-      await new Promise(resolve => setTimeout(resolve, 1000));
-      status = await host.apiGet('/netease/playlists/sync');
-    }
-    if (status.error) throw new Error(status.error);
-    const failures = status.failed || [];
-    showPlaylistStatus('首页已同步 ' + status.synced + ' 个歌单。' +
-      (failures.length ? ' 未同步：' + failures.join('、') : ''), failures.length > 0);
-  } catch (error) {
-    showPlaylistStatus(searchFailure(error, '同步未完成，请稍后重试。'), true);
-  } finally {
-    syncingPlaylists = false;
-    updateButtons();
-  }
-});
 
 async function playOwnPlaylist(songId) {
   const id = Number(playlistsSelect.value);

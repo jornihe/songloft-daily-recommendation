@@ -62,6 +62,8 @@ test('live default voice commands prefer the authorized daily songs and fall bac
     if (url.endsWith('/qrcode/client/login')) {
       return Response.json({ code: 803 }, { headers: { 'Set-Cookie': 'MUSIC_U=mock-session; HttpOnly' } });
     }
+    if (url.endsWith('/nuser/account/get')) return Response.json({ code: 200, profile: { userId: 1 } });
+    if (url.endsWith('/user/playlist')) return Response.json({ code: 200, playlist: [], more: false });
     if (url.endsWith('/discovery/recommend/songs')) {
       return Response.json({ code: 200, data: { dailySongs: [
         { id: 9001, name: '网络日推 1', ar: [{ name: '歌手' }], dt: 123000 },
