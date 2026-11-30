@@ -5,6 +5,7 @@ import {
   cloudStatus, initCloud, maintainCloud, pollCloudLogin, prepareCloud, resolveCloudUrl, startCloudLogin, withCloudDeadline,
 } from './cloud.ts';
 import { NeteaseError } from './netease.mjs';
+import qrCode from 'qrcode-generator/qrcode.js';
 
 const DAY = 86_400_000;
 const LIST_KEY = 'daily-playlist';
@@ -15,6 +16,9 @@ type History = Record<string, { at: number; finished: number; skipped: number }>
 type Edition = { day: string; ids: number[] };
 type PlaylistState = { playlistId: number; editions: Edition[] };
 type Utterance = { query: string; timestamp: number; account_id: string; device_id: string };
+type Source = 'netease' | 'nas';
+type Account = { account_id: string; devices: { deviceID: string; name?: string; managed: boolean }[] };
+type Target = Pick<Utterance, 'account_id' | 'device_id'>;
 
 let history: History = {};
 let playlist: PlaylistState | undefined;
@@ -133,18 +137,60 @@ async function api(host: string, token: string, path: string, body: unknown, met
   return result;
 }
 
+function startSpeaker(host: string, token: string, target: Target, playlistId: number) {
+  return api(host, token, MIOT + '/player/play', {
+    account_id: target.account_id, device_id: target.device_id,
+    playlist_id: playlistId, start_position: 'first', play_mode: 'order',
+  });
+}
+
+async function managePlay(source: Source) {
+  const cloud = source === 'netease' ? await prepareCloud(replacePlaylist) : undefined;
+  if (source === 'netease' && !cloud) return reply({ error: 'netease_unavailable' }, 409);
+  const playlistId = cloud?.playlistId ?? (await refresh()).playlistId;
+  const { host, token } = await hostSession();
+  const response = await api(host, token, MIOT + '/mina/devices', undefined, 'GET');
+  const groups: Account[] = response.data;
+  const targets = groups.flatMap(group => group.devices.filter(device => device.managed && device.deviceID)
+    .map(device => ({ account_id: group.account_id, device_id: device.deviceID, name: device.name })));
+  if (!targets.length) return reply({ error: 'speaker_missing' }, 409);
+  if (targets.length > 1) return reply({ error: 'speaker_ambiguous' }, 409);
+  await startSpeaker(host, token, targets[0], playlistId);
+  return reply({ accepted: true, speaker: targets[0].name });
+}
+
+async function managementData() {
+  const netease = cloudStatus();
+  const nas = playlist;
+  const read = async (id?: number) => id == null ? [] :
+    (await songloft.playlists.getSongs(id, { limit: 51, sort: 'position', order: 'asc' }))
+      .map(({ id, title, artist, album, duration }) => ({ id, title, artist, album, duration }));
+  const [onlineSongs, nasSongs] = await Promise.all([read(netease.playlistId), read(nas?.playlistId)]);
+  return {
+    day: recommendationDay(Date.now()), voiceConnected: !!healthySince,
+    netease: { ...netease, songs: onlineSongs },
+    nas: { date: nas?.editions[0]?.day, issue: lastRefreshIssue, songs: nasSongs },
+  };
+}
+
+function encodeQr(url: string) {
+  const qr = qrCode(0, 'M');
+  qr.addData(url);
+  qr.make();
+  const size = qr.getModuleCount();
+  return Array.from({ length: size }, (_, row) =>
+    Array.from({ length: size }, (_, column) => qr.isDark(row, column) ? '1' : '0').join(''));
+}
+
 async function playDaily(msg: Utterance, scope: string, currentGeneration: number) {
   const timestamp = msg.timestamp;
   const current = () => initialized && currentGeneration === generation && newest.get(scope) === timestamp;
   lastVoice = { timestamp, state: 'matched' };
   try {
     const { host, token } = await hostSession();
-    const start = async (playlistId: number, source: 'netease' | 'nas') => {
+    const start = async (playlistId: number, source: Source) => {
       if (!current()) return;
-      await api(host, token, MIOT + '/player/play', {
-        account_id: msg.account_id, device_id: msg.device_id,
-        playlist_id: playlistId, start_position: 'first', play_mode: 'order',
-      });
+      await startSpeaker(host, token, msg, playlistId);
       if (current()) lastVoice = { timestamp, state: 'accepted', playlistId, source };
     };
     const online = await withCloudDeadline(prepareCloud(replacePlaylist), 6300);
@@ -284,8 +330,25 @@ globalThis.onHTTPRequest = async request => {
     });
   }
   try {
+    if (request.path === '/manage' && request.method === 'GET') {
+      return reply(await managementData());
+    }
+    if (request.path === '/manage/play' && request.method === 'POST') {
+      const raw = request.body;
+      if (!raw || raw.length > 1024) return reply({ error: 'invalid_source' }, 400);
+      let source: unknown;
+      try {
+        const text = typeof raw === 'string' ? raw : String.fromCharCode(...raw);
+        source = JSON.parse(text)?.source;
+      } catch {
+        return reply({ error: 'invalid_source' }, 400);
+      }
+      if (source !== 'netease' && source !== 'nas') return reply({ error: 'invalid_source' }, 400);
+      return await managePlay(source);
+    }
     if (request.path === '/netease/login/start' && request.method === 'POST') {
-      return reply(await startCloudLogin());
+      const challenge = await startCloudLogin();
+      return reply({ ...challenge, matrix: encodeQr(challenge.url) });
     }
     if (request.path === '/netease/login/check' && request.method === 'POST') {
       const state = await pollCloudLogin();

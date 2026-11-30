@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>每日推荐 · SongLoft</title>
+  <link rel="icon" href="static/icon.png">
+  <link rel="stylesheet" href="static/manage.css">
+  <script src="static/manage.js" defer></script>
+</head>
+<body>
+  <main class="daily">
+    <header class="daily-heading">
+      <img class="daily-icon" src="static/icon.png" width="76" height="76" alt="">
+      <div>
+        <p class="edition" id="daily-date">每日歌单</p>
+        <h1>每日推荐</h1>
+      </div>
+    </header>
+
+    <section class="connection" aria-label="账号和音箱">
+      <div class="connection-details">
+        <p class="connection-status"><span class="signal" id="cloud-signal" aria-hidden="true"></span><strong id="cloud-status">正在读取网易云状态</strong></p>
+        <p id="voice-status">说「小爱同学，放歌」优先播网易云，连不上就播 NAS。</p>
+      </div>
+      <div class="actions">
+        <button type="button" class="action" id="cloud-login" disabled>扫码登录</button>
+        <button type="button" class="action" id="cloud-refresh" disabled>更新网易云</button>
+      </div>
+    </section>
+
+    <section class="library" aria-label="推荐歌单">
+      <div class="library-toolbar">
+        <div class="sources" role="tablist" aria-label="推荐来源">
+          <button type="button" class="source" role="tab" id="tab-netease" aria-controls="daily-songs" aria-selected="true" data-source="netease">网易云日推<span id="count-netease" class="count"></span></button>
+          <button type="button" class="source" role="tab" id="tab-nas" aria-controls="daily-songs" aria-selected="false" tabindex="-1" data-source="nas">NAS 日推<span id="count-nas" class="count"></span></button>
+        </div>
+        <button type="button" class="action play" id="play-list" disabled><span class="play-mark" aria-hidden="true"></span>在音箱播放</button>
+      </div>
+      <p id="feedback" role="status" hidden></p>
+
+      <div id="daily-songs" role="tabpanel" aria-labelledby="tab-netease" tabindex="0">
+        <p id="list-info" class="list-info" hidden></p>
+        <table id="track-table" hidden>
+          <thead><tr><th scope="col" class="track-order">序号</th><th scope="col">歌曲</th><th scope="col" class="album-column">专辑</th><th class="time-column" scope="col">时长</th></tr></thead>
+          <tbody id="track-rows"></tbody>
+        </table>
+        <div id="empty-state" class="empty"><p id="empty-message">正在加载歌单…</p><button type="button" class="action" id="retry-page" hidden>重新加载</button><a href="/#/home" target="_top" class="action login-link" id="songloft-login" hidden>打开 SongLoft</a></div>
+      </div>
+    </section>
+  </main>
+
+  <dialog id="login-dialog" aria-labelledby="login-heading">
+    <header class="dialog-heading">
+      <div><h2 id="login-heading">登录网易云音乐</h2><p>用网易云音乐 App 扫码并确认登录。</p></div>
+      <form method="dialog"><button type="submit" class="action dismiss" aria-label="关闭二维码">×</button></form>
+    </header>
+    <canvas id="login-code" role="img" aria-label="网易云登录二维码" hidden></canvas>
+    <p id="login-status" role="status">正在生成二维码…</p>
+    <button type="button" class="action" id="new-code" hidden>重新生成二维码</button>
+  </dialog>
+</body>
+</html>
