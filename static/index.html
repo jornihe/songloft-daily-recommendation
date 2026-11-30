@@ -3,18 +3,18 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>每日推荐 · SongLoft</title>
-  <link rel="icon" href="static/icon.png">
+  <title>网易云音乐 · SongLoft</title>
+  <link rel="icon" href="static/icon.svg">
   <link rel="stylesheet" href="static/manage.css">
   <script src="static/manage.js" defer></script>
 </head>
 <body>
   <main class="daily">
     <header class="daily-heading">
-      <img class="daily-icon" src="static/icon.png" width="76" height="76" alt="">
+      <img class="daily-icon" src="static/icon.svg" width="76" height="76" alt="">
       <div>
         <p class="edition" id="daily-date">每日歌单</p>
-        <h1>每日推荐</h1>
+        <h1>网易云音乐</h1>
       </div>
     </header>
 
@@ -43,20 +43,46 @@
       <ul id="search-results" class="search-results" aria-label="搜索结果" hidden></ul>
     </section>
 
-    <section class="library" aria-label="推荐歌单">
+    <section class="library" aria-label="歌单">
       <div class="library-toolbar">
         <div class="sources" role="tablist" aria-label="推荐来源">
           <button type="button" class="source" role="tab" id="tab-netease" aria-controls="daily-songs" aria-selected="true" data-source="netease">网易云日推<span id="count-netease" class="count"></span></button>
           <button type="button" class="source" role="tab" id="tab-nas" aria-controls="daily-songs" aria-selected="false" tabindex="-1" data-source="nas">NAS 日推<span id="count-nas" class="count"></span></button>
+          <button type="button" class="source" role="tab" id="tab-own" aria-controls="own-songs" aria-selected="false" tabindex="-1" data-source="own">我的歌单</button>
+          <button type="button" class="source" role="tab" id="tab-radio" aria-controls="radio-panel" aria-selected="false" tabindex="-1" data-source="radio">私人漫游</button>
         </div>
         <button type="button" class="action play" id="play-list" disabled><span class="play-mark" aria-hidden="true"></span>在音箱播放</button>
       </div>
       <p id="feedback" role="status" hidden></p>
 
+      <div id="radio-panel" role="tabpanel" aria-labelledby="tab-radio" tabindex="0" hidden>
+        <p class="list-info" id="radio-info" role="status"></p>
+        <table id="radio-table" aria-label="私人漫游曲目" hidden>
+          <thead><tr><th scope="col" class="track-order">序号</th><th scope="col">歌曲</th><th scope="col" class="album-column">专辑</th><th class="time-column" scope="col">时长</th><th class="track-action" scope="col">音箱</th></tr></thead>
+          <tbody id="radio-track-rows"></tbody>
+        </table>
+      </div>
+
+      <div id="own-songs" role="tabpanel" aria-labelledby="tab-own" tabindex="0" hidden>
+        <div class="search-form">
+          <select id="own-playlists" aria-label="我的网易云歌单" disabled>
+            <option value="">正在读取歌单…</option>
+          </select>
+          <button type="button" id="sync-playlists" class="action" disabled>同步到首页</button>
+        </div>
+        <p id="playlist-feedback" class="list-info" role="status" hidden></p>
+        <p id="playlist-tracks-info" class="list-info" role="status" hidden></p>
+        <table id="playlist-tracks" aria-label="歌单曲目" hidden>
+          <thead><tr><th scope="col" class="track-order">序号</th><th scope="col">歌曲</th><th scope="col" class="album-column">专辑</th><th class="time-column" scope="col">时长</th><th class="track-action" scope="col">音箱</th></tr></thead>
+          <tbody id="playlist-track-rows"></tbody>
+        </table>
+        <button type="button" id="show-more-tracks" class="action" hidden>显示更多曲目</button>
+      </div>
+
       <div id="daily-songs" role="tabpanel" aria-labelledby="tab-netease" tabindex="0">
         <p id="list-info" class="list-info" hidden></p>
         <table id="track-table" hidden>
-          <thead><tr><th scope="col" class="track-order">序号</th><th scope="col">歌曲</th><th scope="col" class="album-column">专辑</th><th class="time-column" scope="col">时长</th></tr></thead>
+          <thead><tr><th scope="col" class="track-order">序号</th><th scope="col">歌曲</th><th scope="col" class="album-column">专辑</th><th class="time-column" scope="col">时长</th><th class="track-action" scope="col">音箱</th></tr></thead>
           <tbody id="track-rows"></tbody>
         </table>
         <div id="empty-state" class="empty"><p id="empty-message">正在加载歌单…</p><button type="button" class="action" id="retry-page" hidden>重新加载</button><a href="/#/home" target="_top" class="action login-link" id="songloft-login" hidden>打开 SongLoft</a></div>

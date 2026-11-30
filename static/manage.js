@@ -8,6 +8,11 @@ const loginButton = get('cloud-login');
 const refreshButton = get('cloud-refresh');
 const playButton = get('play-list');
 const panel = get('daily-songs');
+const ownPanel = get('own-songs');
+const radioPanel = get('radio-panel');
+const radioInfo = get('radio-info');
+const radioTracks = get('radio-table');
+const radioRows = get('radio-track-rows');
 const listInfo = get('list-info');
 const tracks = get('track-table');
 const rows = get('track-rows');
@@ -27,6 +32,13 @@ const searchButton = get('search-button');
 const searchFeedback = get('search-feedback');
 const searchResults = get('search-results');
 const searchAudio = get('search-audio');
+const playlistsSelect = get('own-playlists');
+const playlistFeedback = get('playlist-feedback');
+const playlistTracks = get('playlist-tracks');
+const ownRows = get('playlist-track-rows');
+const playlistTracksInfo = get('playlist-tracks-info');
+const moreTracksButton = get('show-more-tracks');
+const syncButton = get('sync-playlists');
 
 let data;
 let source = 'netease';
@@ -34,6 +46,19 @@ let busy = false;
 let loginAttempt = 0;
 let pollTimer;
 let searchBusy = false;
+let loadingPlaylists = false;
+let loadingRadio = false;
+let playingPlaylist = false;
+let syncingPlaylists = false;
+let trackRequest = 0;
+let selectedTracks = [];
+let visibleTracks = 0;
+let displayedPlaylistId = 0;
+let firstPlaylistCache;
+let radioLoadedAt = 0;
+let radioRequest = 0;
+const playlistFreshness = 4 * 60 * 1000;
+const radioFreshness = 60 * 1000;
 
 function setTheme(theme) {
   document.documentElement.dataset.dailyTheme = theme === 'light' ? 'light' : 'dark';
@@ -55,14 +80,53 @@ function formatTime(value) {
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
 }
 
+function trackRow(song, index, playAction) {
+  const row = document.createElement('tr');
+  const position = row.insertCell();
+  position.className = 'track-order';
+  position.textContent = index + 1;
+  const songCell = row.insertCell();
+  const title = document.createElement('div');
+  title.className = 'track-title';
+  title.textContent = song.title || '未命名歌曲';
+  const artist = document.createElement('div');
+  artist.className = 'track-artist';
+  artist.textContent = song.artist || '未知艺术家';
+  songCell.append(title, artist);
+  const album = row.insertCell();
+  album.className = 'album-column';
+  album.textContent = song.album || '—';
+  const duration = row.insertCell();
+  duration.className = 'time-column';
+  duration.textContent = formatTime(song.duration);
+  const control = row.insertCell();
+  control.className = 'track-action';
+  const play = document.createElement('button');
+  play.type = 'button';
+  play.className = 'action';
+  play.textContent = '播放';
+  play.setAttribute('aria-label', '在音箱从' + song.title + '开始播放');
+  play.addEventListener('click', playAction);
+  control.append(play);
+  return row;
+}
+
 function renderTracks() {
+  panel.hidden = source === 'own' || source === 'radio';
+  ownPanel.hidden = source !== 'own';
+  radioPanel.hidden = source !== 'radio';
+  if (panel.hidden) {
+    updateButtons();
+    return;
+  }
   const list = data?.[source];
   const songs = list?.songs ?? [];
   tracks.hidden = !songs.length;
   empty.hidden = songs.length > 0;
   listInfo.hidden = !list?.date || !songs.length;
   if (!listInfo.hidden) {
-    listInfo.textContent = (list.date === data.day ? '今日歌单' : `上次更新于 ${formatDay(list.date)}`) + ` · ${songs.length} 首`;
+    listInfo.textContent = (list.date === data.day ? '今日歌单' : `上次更新于 ${formatDay(list.date)}`) + ` · ${songs.length} 首`
+      + (source === 'netease' ? ' · 播完接私人漫游' : '');
   }
   if (list) {
     emptyMessage.textContent = source === 'nas' ? 'NAS 歌单还在准备，请稍后重新加载。'
@@ -72,25 +136,7 @@ function renderTracks() {
   }
   const fragment = document.createDocumentFragment();
   for (const [index, song] of songs.entries()) {
-    const row = document.createElement('tr');
-    const position = row.insertCell();
-    position.className = 'track-order';
-    position.textContent = index + 1;
-    const songCell = row.insertCell();
-    const title = document.createElement('div');
-    title.className = 'track-title';
-    title.textContent = song.title || '未命名歌曲';
-    const artist = document.createElement('div');
-    artist.className = 'track-artist';
-    artist.textContent = song.artist || '未知艺术家';
-    songCell.append(title, artist);
-    const album = row.insertCell();
-    album.className = 'album-column';
-    album.textContent = song.album || '—';
-    const duration = row.insertCell();
-    duration.className = 'time-column';
-    duration.textContent = formatTime(song.duration);
-    fragment.append(row);
+    fragment.append(trackRow(song, index, () => playRecommended(source, song.id)));
   }
   rows.replaceChildren(fragment);
   updateButtons();
@@ -115,8 +161,11 @@ function render() {
 function updateButtons() {
   loginButton.disabled = !data || busy;
   refreshButton.disabled = !data?.netease.authorized || busy;
-  playButton.disabled = !data?.[source]?.songs.length || busy ||
-    (source === 'netease' && !data.netease.authorized);
+  syncButton.disabled = !data?.netease.authorized || syncingPlaylists;
+  playButton.disabled = busy || (source === 'own'
+    ? playlistsSelect.disabled || loadingPlaylists || playingPlaylist
+    : source === 'radio' ? !data?.netease.authorized || loadingRadio
+      : !data?.[source]?.songs.length || (source === 'netease' && !data.netease.authorized));
   const unavailable = !data?.netease.authorized;
   searchKeyword.disabled = unavailable;
   searchButton.disabled = unavailable || searchBusy;
@@ -151,7 +200,7 @@ function renderSearchResults(songs) {
 
     const actions = document.createElement('div');
     actions.className = 'actions';
-    for (const [target, label] of [['browser', '播放'], ['speaker', '音箱']]) {
+    for (const [target, label] of [['browser', '网页播放'], ['speaker', '音箱']]) {
       const button = document.createElement('button');
       button.type = 'button';
       button.className = 'action';
@@ -183,7 +232,17 @@ async function playSearchResult(song, target, button) {
   button.disabled = true;
   showSearchStatus('正在准备《' + song.title + '》…');
   try {
-    const result = await host.apiPost('/netease/play', { id: song.id, target });
+    const toMainPlayer = target === 'browser' && host.host?.isAvailable() && typeof host.player?.setQueue === 'function';
+    const destination = toMainPlayer ? 'player' : target;
+    const result = await host.apiPost('/netease/play', { id: song.id, target: destination, ...(destination !== 'browser' && { track: song }) });
+    if (toMainPlayer) {
+      if (!result.songId) throw new Error(result.error);
+      searchAudio.pause();
+      get('search-player').hidden = true;
+      await host.player.setQueue([result.songId], { startIndex: 0 });
+      showSearchStatus('SongLoft 正在播放《' + song.title + '》。');
+      return;
+    }
     if (target === 'speaker' && result.accepted) {
       searchAudio.pause();
       showSearchStatus('已发送到' + (result.speaker || '小米音箱') + '。');
@@ -233,6 +292,152 @@ async function load() {
   if (!result?.netease || !result?.nas) throw new Error('manage_unavailable');
   data = result;
   render();
+  void loadPlaylists();
+  if (source === 'radio') void loadRadioTracks();
+}
+
+function showPlaylistStatus(message, error = false) {
+  playlistFeedback.hidden = !message;
+  playlistFeedback.textContent = message;
+  playlistFeedback.dataset.state = error ? 'error' : '';
+}
+
+async function loadPlaylists() {
+  if (loadingPlaylists) return;
+  const selected = playlistsSelect.value;
+  loadingPlaylists = true;
+  updateButtons();
+  try {
+    const { playlists } = data?.netease.authorized ? await host.apiGet('/netease/playlists') : { playlists: [] };
+    playlistsSelect.replaceChildren();
+    if (!playlists.length) {
+      const message = data?.netease.authorized ? '你的账号没有自建歌单' : '扫码登录后显示歌单';
+      playlistsSelect.append(new Option(message, ''));
+      playlistsSelect.disabled = true;
+      return;
+    }
+    for (const list of playlists) playlistsSelect.append(new Option(list.name + ' · ' + list.count + ' 首', list.id));
+    if (playlists.some(list => String(list.id) === selected)) playlistsSelect.value = selected;
+    playlistsSelect.disabled = false;
+    showPlaylistStatus('');
+    if (source !== 'own') void playlistDetails(playlists[0].id).catch(() => {});
+  } catch (error) {
+    playlistsSelect.disabled = true;
+    showPlaylistStatus(searchFailure(error, '暂时无法读取歌单，请重新打开插件。'), true);
+  } finally {
+    loadingPlaylists = false;
+    updateButtons();
+    if (source === 'own') void loadPlaylistTracks();
+  }
+}
+
+function renderPlaylistTracks() {
+  const next = Math.min(visibleTracks + 60, selectedTracks.length);
+  const fragment = document.createDocumentFragment();
+  for (let i = visibleTracks; i < next; i++) {
+    const song = selectedTracks[i];
+    fragment.append(trackRow(song, i, () => playOwnPlaylist(song.id)));
+  }
+  ownRows.append(fragment);
+  visibleTracks = next;
+  playlistTracks.hidden = !next;
+  moreTracksButton.hidden = next >= selectedTracks.length;
+  playlistTracksInfo.textContent = selectedTracks.length ? selectedTracks.length + ' 首歌曲' : '这个歌单没有歌曲。';
+}
+
+function playlistDetails(id) {
+  const fetchDetails = () => host.apiGet('/netease/playlists/detail?id=' + id).then(detail => {
+    if (!Array.isArray(detail.songs)) throw new Error('playlist_unavailable');
+    return detail;
+  });
+  if (id !== Number(playlistsSelect.options[0]?.value)) return fetchDetails();
+  if (firstPlaylistCache?.id === id && Date.now() - firstPlaylistCache.at < playlistFreshness) {
+    return firstPlaylistCache.details;
+  }
+  const cache = { id, at: Date.now(), details: fetchDetails() };
+  firstPlaylistCache = cache;
+  void cache.details.catch(() => { if (firstPlaylistCache === cache) firstPlaylistCache = undefined; });
+  return cache.details;
+}
+
+async function loadPlaylistTracks() {
+  const id = playlistsSelect.disabled ? 0 : Number(playlistsSelect.value);
+  const request = ++trackRequest;
+  if (id !== displayedPlaylistId || !id) {
+    selectedTracks = [];
+    visibleTracks = 0;
+    displayedPlaylistId = 0;
+    ownRows.replaceChildren();
+    playlistTracks.hidden = true;
+    moreTracksButton.hidden = true;
+  }
+  playlistTracksInfo.hidden = !id;
+  if (!id) return;
+  if (!displayedPlaylistId) playlistTracksInfo.textContent = '正在读取曲目…';
+  try {
+    const detail = await playlistDetails(id);
+    if (request !== trackRequest) return;
+    if (displayedPlaylistId === id && selectedTracks === detail.songs) return;
+    selectedTracks = detail.songs;
+    displayedPlaylistId = id;
+    visibleTracks = 0;
+    ownRows.replaceChildren();
+    renderPlaylistTracks();
+  } catch (error) {
+    if (request === trackRequest) playlistTracksInfo.textContent = searchFailure(error, '暂时无法读取这个歌单。');
+  }
+}
+
+playlistsSelect.addEventListener('change', loadPlaylistTracks);
+moreTracksButton.addEventListener('click', renderPlaylistTracks);
+
+syncButton.addEventListener('click', async () => {
+  if (syncingPlaylists) return;
+  syncingPlaylists = true;
+  updateButtons();
+  showPlaylistStatus('正在同步到首页…');
+  try {
+    let status = await host.apiPost('/netease/playlists/sync', {});
+    while (status.running) {
+      if (status.total) showPlaylistStatus('已同步 ' + status.synced + ' / ' + status.total + ' 个歌单…');
+      // Allow the plugin to sync large lists without holding a browser request open.
+      await new Promise(resolve => setTimeout(resolve, 1000));
+      status = await host.apiGet('/netease/playlists/sync');
+    }
+    if (status.error) throw new Error(status.error);
+    const failures = status.failed || [];
+    showPlaylistStatus('首页已同步 ' + status.synced + ' 个歌单。' +
+      (failures.length ? ' 未同步：' + failures.join('、') : ''), failures.length > 0);
+  } catch (error) {
+    showPlaylistStatus(searchFailure(error, '同步未完成，请稍后重试。'), true);
+  } finally {
+    syncingPlaylists = false;
+    updateButtons();
+  }
+});
+
+async function playOwnPlaylist(songId) {
+  const id = Number(playlistsSelect.value);
+  if (!id || playingPlaylist) return;
+  playingPlaylist = true;
+  updateButtons();
+  showPlaylistStatus('正在准备歌单…');
+  try {
+    const result = await host.apiPost('/netease/playlists/play', { id, songId });
+    if (!result.accepted) throw new Error(result.error);
+    showPlaylistStatus(result.currentSong?.title
+      ? (result.speaker || '音箱') + '正在播放《' + result.currentSong.title + '》。'
+      : '已将歌单发送到音箱。');
+  } catch (error) {
+    const message = String(error?.message || '');
+    const reason = message.includes('playlist_track_unavailable') ? '这首歌暂时无法完整播放。'
+      : message.includes('playlist_no_playable_tracks') ? '这个歌单暂时没有可完整播放的歌曲。'
+      : searchFailure(error, '播放歌单失败，请稍后重试。');
+    showPlaylistStatus(reason, true);
+  } finally {
+    playingPlaylist = false;
+    updateButtons();
+  }
 }
 
 function selectTab(tab) {
@@ -241,9 +446,11 @@ function selectTab(tab) {
     item.setAttribute('aria-selected', String(item === tab));
     item.tabIndex = item === tab ? 0 : -1;
   }
-  panel.setAttribute('aria-labelledby', tab.id);
+  if (source === 'netease' || source === 'nas') panel.setAttribute('aria-labelledby', tab.id);
   alertStatus();
   renderTracks();
+  if (source === 'own') void loadPlaylistTracks();
+  if (source === 'radio') void loadRadioTracks();
 }
 
 for (const [index, tab] of tabs.entries()) {
@@ -251,7 +458,9 @@ for (const [index, tab] of tabs.entries()) {
   tab.addEventListener('keydown', event => {
     if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
     event.preventDefault();
-    const other = event.key === 'Home' ? tabs[0] : event.key === 'End' ? tabs.at(-1) : tabs[1 - index];
+    const offset = event.key === 'ArrowLeft' ? -1 : 1;
+    const other = event.key === 'Home' ? tabs[0] : event.key === 'End' ? tabs.at(-1) :
+      tabs[(index + offset + tabs.length) % tabs.length];
     selectTab(other);
     other.focus();
   });
@@ -266,7 +475,7 @@ async function openPage() {
   } catch (error) {
     const needsLogin = !host?.getAuthToken() || /401|403/.test(error.message);
     cloudText.textContent = needsLogin ? '需要登录 SongLoft' : '歌单服务暂时不可用';
-    emptyMessage.textContent = needsLogin ? '请先登录 SongLoft，再从「导航与插件」打开每日推荐。' : '加载歌单失败，请重新加载。';
+    emptyMessage.textContent = needsLogin ? '请先登录 SongLoft，再从「导航与插件」打开网易云音乐。' : '加载歌单失败，请重新加载。';
     retry.hidden = needsLogin;
     loginLink.hidden = !needsLogin;
   }
@@ -289,6 +498,18 @@ async function operation(message, fn, errorText) {
 
 async function refreshCloud(fromScan = false) {
   await operation(fromScan ? '扫码成功，正在读取网易云歌单…' : '正在更新网易云歌单…', async () => {
+    if (fromScan) {
+      ++trackRequest;
+      ++radioRequest;
+      firstPlaylistCache = undefined;
+      displayedPlaylistId = 0;
+      radioLoadedAt = 0;
+      loadingRadio = false;
+      radioRows.replaceChildren();
+      radioTracks.hidden = true;
+      ownRows.replaceChildren();
+      playlistTracks.hidden = true;
+    }
     const state = await host.apiPost('/netease/refresh', {});
     await load();
     if (state.issue || !state.tracks) {
@@ -300,21 +521,71 @@ async function refreshCloud(fromScan = false) {
 }
 
 refreshButton.addEventListener('click', () => refreshCloud());
-playButton.addEventListener('click', () => {
-  const selected = source;
+
+async function loadRadioTracks(force = false) {
+  if (loadingRadio) return;
+  if (!data?.netease.authorized) {
+    radioRows.replaceChildren();
+    radioTracks.hidden = true;
+    radioLoadedAt = 0;
+    radioInfo.textContent = '扫码登录后即可播放私人漫游。';
+    return;
+  }
+  if (!force && Date.now() - radioLoadedAt < radioFreshness) return;
+  if (radioTracks.hidden) radioInfo.textContent = '正在读取私人漫游…';
+  const request = ++radioRequest;
+  loadingRadio = true;
+  updateButtons();
+  try {
+    const { songs } = await host.apiGet('/netease/radio');
+    if (request !== radioRequest) return;
+    if (!Array.isArray(songs)) throw new Error('radio_unavailable');
+    radioRows.replaceChildren(...songs.map((song, index) => trackRow(song, index, () => playRadio(song.id))));
+    radioTracks.hidden = !songs.length;
+    radioInfo.textContent = songs.length ? `接下来 · ${songs.length} 首 · 播完自动更新`
+      : '私人漫游暂时没有可播歌曲。';
+    radioLoadedAt = Date.now();
+  } catch (error) {
+    if (request === radioRequest) radioInfo.textContent = searchFailure(error, '暂时无法读取私人漫游。');
+  } finally {
+    if (request === radioRequest) {
+      loadingRadio = false;
+      updateButtons();
+    }
+  }
+}
+
+function playRadio(songId) {
+  void operation('正在准备私人漫游…', async () => {
+    const result = await host.apiPost('/netease/radio/play', { songId });
+    if (!result.accepted) throw new Error(result.error);
+    const current = result.currentSong;
+    alertStatus(current?.title ? '私人漫游正在播放《' + current.title + '》。' : '私人漫游已发送到音箱。');
+  }, error => error.message.includes('radio_track_changed') ? '漫游队列已更新，请重新选择歌曲。'
+    : searchFailure(error, '私人漫游暂不可播放，请稍后重试。')).then(() => loadRadioTracks(true));
+}
+function playRecommended(selected, songId) {
   const name = selected === 'nas' ? 'NAS 日推' : '网易云日推';
   void operation(`正在投放${name}…`, async () => {
-    const result = await host.apiPost('/manage/play', { source: selected });
+    const result = await host.apiPost('/manage/play', { source: selected, songId });
     if (!result.accepted) throw new Error(result.error);
-    alertStatus(`已将${name}发送到${result.speaker || '音箱'}。`);
+    const current = result.currentSong;
+    alertStatus(current?.title ? (result.speaker || '音箱') + '正在播放《' + current.title + '》。'
+      : '已将' + name + '发送到' + (result.speaker || '音箱') + '。');
   }, error => {
     const messages = {
       speaker_missing: '没有找到已接管的智能音箱。请在 SongLoft 的智能音箱设置中确认设备。',
       speaker_ambiguous: '有多台已接管的音箱，请先在智能音箱设置中确认要使用的设备。',
       netease_unavailable: '网易云日推暂不可播放。你可以更新推荐，或切换到 NAS 日推。',
+      playlist_track_changed: '歌单已更新，请刷新页面再选择歌曲。',
     };
     return Object.entries(messages).find(([key]) => error.message.includes(key))?.[1] || '投放失败，请查看智能音箱是否在线，再重试。';
   });
+}
+playButton.addEventListener('click', () => {
+  if (source === 'own') return playOwnPlaylist();
+  if (source === 'radio') return playRadio();
+  return playRecommended(source);
 });
 
 function drawQr(matrix) {

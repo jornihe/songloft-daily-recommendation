@@ -1,5 +1,7 @@
-import { audioUrls, beginLogin, checkLogin, createDeviceId, dailySongs, NeteaseError, searchSongs } from './netease.mjs';
+import { audioUrls, beginLogin, checkLogin, createDeviceId, dailySongs, NeteaseError,
+  ownPlaylists, personalRadio, playlistTracks, searchSongs } from './netease.mjs';
 import { recommendationDay } from './selection.mjs';
+import { voiceSongMatches } from './voice-search.mjs';
 
 const SESSION_KEY = 'netease-session-v1';
 const DEVICE_KEY = 'netease-device-v1';
@@ -26,6 +28,13 @@ let backgroundAt = 0;
 let selectedAt = 0;
 let generation = 0;
 let issue = '';
+let ownLists: { at: number; data: Awaited<ReturnType<typeof ownPlaylists>> } | undefined;
+type OwnTracks = Awaited<ReturnType<typeof playlistTracks>>;
+let firstPlaylist: { id: number; count: number; at: number; tracks: Promise<OwnTracks> } | undefined;
+type RadioSong = Awaited<ReturnType<typeof personalRadio>>[number];
+let radioQueue: { song: RadioSong; stream: Stream }[] = [];
+let radioRecent: number[] = [];
+let radioLoad: Promise<void> | undefined;
 
 async function load<T>(key: string): Promise<T | undefined> {
   const value = await songloft.storage.get(key);
@@ -83,6 +92,11 @@ export async function pollCloudLogin() {
       checkedAt = 0;
       backgroundAt = 0;
       streamCache.clear();
+      ownLists = undefined;
+      firstPlaylist = undefined;
+      radioQueue = [];
+      radioRecent = [];
+      radioLoad = undefined;
       issue = '';
       return 'authorized';
     }
@@ -205,11 +219,113 @@ export async function searchCloud(keyword: string) {
   return songs;
 }
 
+export async function listCloudPlaylists(force = false) {
+  const active = requireSession();
+  if (!force && ownLists && Date.now() - ownLists.at < RECHECK) return ownLists.data;
+  const data = await ownPlaylists(active);
+  if (session !== active) throw new NeteaseError('login_required');
+  ownLists = { at: Date.now(), data };
+  return data;
+}
+
+export async function loadCloudPlaylist(id: number, cacheFirst = false) {
+  const active = requireSession();
+  const lists = await listCloudPlaylists();
+  const list = lists.find(candidate => candidate.id === id);
+  if (session !== active) throw new NeteaseError('login_required');
+  if (!list) return undefined;
+  const useCache = cacheFirst && lists[0]?.id === id;
+  let songs: OwnTracks;
+  if (useCache && firstPlaylist?.id === id && firstPlaylist.count === list.count && Date.now() - firstPlaylist.at < RECHECK) {
+    songs = await firstPlaylist.tracks;
+  } else {
+    const tracks = playlistTracks(id, active);
+    if (useCache) firstPlaylist = { id, count: list.count, at: Date.now(), tracks };
+    try {
+      songs = await tracks;
+    } catch (error) {
+      if (firstPlaylist?.tracks === tracks) firstPlaylist = undefined;
+      throw error;
+    }
+  }
+  if (session !== active) throw new NeteaseError('login_required');
+  return { list, songs };
+}
+
+export async function filterPlayableTracks(songs: Awaited<ReturnType<typeof playlistTracks>>) {
+  const active = requireSession();
+  const playable = new Set<number>();
+  for (let i = 0; i < songs.length; i += 120) {
+    const batch = songs.slice(i, i + 120);
+    const results = await Promise.all([batch.slice(0, 40), batch.slice(40, 80), batch.slice(80, 120)]
+      .map(chunk => audioUrls(chunk.map(song => song.id), active)));
+    if (session !== active || !active.cookies.MUSIC_U) throw new NeteaseError('login_required');
+    for (const result of results) for (const id of result.keys()) playable.add(id);
+  }
+  return songs.filter(song => playable.has(song.id));
+}
+
+async function fillRadioQueue(active: Session) {
+  if (radioQueue.length || session !== active) return;
+  if (radioLoad) return radioLoad;
+  const request = (async () => {
+    for (let attempt = 0; attempt < 2 && !radioQueue.length; attempt++) {
+      const pending = (await personalRadio(active)).filter(song => !radioRecent.includes(song.id));
+      if (session !== active) return;
+      if (!pending.length) continue;
+      const urls = await audioUrls(pending.map(song => song.id), active);
+      if (session !== active) return;
+      radioQueue = pending.flatMap(song => {
+        const stream = urls.get(song.id);
+        return stream ? [{ song, stream }] : [];
+      });
+    }
+  })();
+  radioLoad = request;
+  try { await request; }
+  finally { if (radioLoad === request) radioLoad = undefined; }
+}
+
+export async function listRadioSongs() {
+  const active = requireSession();
+  await fillRadioQueue(active);
+  return session === active ? radioQueue.map(entry => entry.song) : [];
+}
+
+export async function nextRadioSong(songId?: number) {
+  const active = requireSession();
+  for (let attempt = 0; attempt < 3 && session === active; attempt++) {
+    await fillRadioQueue(active);
+    if (session !== active) return undefined;
+    const index = songId ? radioQueue.findIndex(entry => entry.song.id === songId) : 0;
+    if (index < 0) throw new NeteaseError('radio_track_changed');
+    const entry = radioQueue.splice(0, index + 1).at(-1);
+    if (!entry) return undefined;
+    radioRecent = [...radioRecent.slice(-23), entry.song.id];
+    const current = Date.now() < entry.stream.until ? entry.stream
+      : (await audioUrls([entry.song.id], active)).get(entry.song.id);
+    if (session !== active) return undefined;
+    if (current) return { ...entry.song, url: current.url };
+    if (songId) throw new NeteaseError('radio_track_changed');
+  }
+  return undefined;
+}
+
 export async function resolveSearchUrl(id: number) {
   const active = requireSession();
   const stream = (await audioUrls([id], active)).get(id);
   if (session !== active || !active.cookies.MUSIC_U) throw new NeteaseError('login_required');
   return stream?.url;
+}
+
+export async function findCloudVoiceSong(keyword: string, hint?: { title?: string; artist?: string }) {
+  const active = requireSession();
+  const term = [hint?.title || keyword, hint?.artist].filter(Boolean).join(' ');
+  const songs = voiceSongMatches(await searchSongs(term, active), keyword, hint);
+  const urls = await audioUrls(songs.map(song => song.id), active);
+  if (session !== active || !active.cookies.MUSIC_U) return undefined;
+  const song = songs.find(candidate => urls.has(candidate.id));
+  return song && { song, url: urls.get(song.id).url };
 }
 
 export async function resolveCloudUrl(id: number) {

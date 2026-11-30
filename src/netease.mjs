@@ -94,7 +94,7 @@ export async function checkLogin(challenge) {
   return result.code;
 }
 
-function musicUrl(value) {
+export function musicUrl(value) {
   if (typeof value !== 'string') return '';
   const https = value.replace(/^http:\/\//i, 'https://');
   return /^https:\/\/(?:[a-z\d-]+\.)*(?:music\.126\.net|music\.163\.com)\/[a-z\d/?&_%=+.,~#:-]+$/i.test(https)
@@ -105,9 +105,9 @@ function trackList(items, limit) {
   return items.slice(0, limit).flatMap(item => {
     if (!Number.isSafeInteger(item?.id) || item.id <= 0 || typeof item.name !== 'string' || !item.name.trim()) return [];
     return [{
-      id: item.id, title: item.name, artist: (item.ar || []).map(artist => artist.name).filter(Boolean).join(' & '),
-      album: item.al?.name || '', duration: Number(item.dt || 0) / 1000,
-      cover: musicUrl(item.al?.picUrl),
+      id: item.id, title: item.name, artist: (item.ar || item.artists || []).map(artist => artist.name).filter(Boolean).join(' & '),
+      album: item.al?.name || item.album?.name || '', duration: Number(item.dt || item.duration || 0) / 1000,
+      cover: musicUrl(item.al?.picUrl || item.album?.picUrl),
       vip: item.fee === 1,
     }];
   });
@@ -127,6 +127,51 @@ export async function searchSongs(keyword, session) {
     throw new NeteaseError('search_unavailable');
   }
   return trackList(data.result.songs || [], 24);
+}
+
+export async function ownPlaylists(session) {
+  const account = await post('/api/nuser/account/get', {}, session);
+  const uid = Number(account.profile?.userId || account.account?.id);
+  if (!Number.isSafeInteger(uid) || uid <= 0) throw new NeteaseError('login_required');
+  const lists = new Map();
+  const seen = new Set();
+  let offset = 0;
+  for (;;) {
+    const page = await post('/api/user/playlist', { uid, limit: 100, offset, includeVideo: false }, session);
+    if (!Array.isArray(page.playlist)) throw new NeteaseError('playlists_unavailable');
+    const total = seen.size;
+    for (const list of page.playlist) {
+      seen.add(list.id);
+      if (Number(list.creator?.userId ?? list.userId) !== uid || !Number.isSafeInteger(list.id) || !list.name) continue;
+      lists.set(list.id, { id: list.id, name: list.name, count: Number(list.trackCount || 0), cover: musicUrl(list.coverImgUrl) });
+    }
+    if (!page.more || !page.playlist.length || seen.size === total) return [...lists.values()];
+    offset += page.playlist.length;
+  }
+}
+
+export async function playlistTracks(id, session) {
+  const result = await post('/api/v6/playlist/detail', { id, n: 100000, s: 0 }, session);
+  const playlist = result.playlist;
+  if (!Array.isArray(playlist?.tracks)) throw new NeteaseError('playlist_unavailable');
+  const songs = new Map(trackList(playlist.tracks, playlist.tracks.length).map(song => [song.id, song]));
+  const ids = [...new Set((playlist.trackIds || playlist.tracks).map(song => song.id).filter(id => Number.isSafeInteger(id) && id > 0))];
+  const missing = ids.filter(id => !songs.has(id));
+  for (let i = 0; i < missing.length; i += 250) {
+    const detail = await post('/api/v3/song/detail', {
+      c: JSON.stringify(missing.slice(i, i + 250).map(id => ({ id }))),
+    }, session);
+    if (!Array.isArray(detail.songs)) throw new NeteaseError('playlist_unavailable');
+    for (const song of trackList(detail.songs, 250)) songs.set(song.id, song);
+  }
+  return ids.flatMap(id => songs.has(id) ? [songs.get(id)] : []);
+}
+
+export async function personalRadio(session) {
+  const result = await post('/api/v1/radio/get', { mode: 'DEFAULT', limit: 3 }, session);
+  const songs = Array.isArray(result.data) ? result.data : result.data?.songs;
+  if (!Array.isArray(songs)) throw new NeteaseError('radio_unavailable');
+  return trackList(songs, 12);
 }
 
 export function verifiedAudio(rows, ids, now = Date.now()) {

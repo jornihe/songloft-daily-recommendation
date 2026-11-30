@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { readSessionCookies, searchSongs, verifiedAudio } from '../src/netease.mjs';
+import { ownPlaylists, personalRadio, playlistTracks, readSessionCookies, searchSongs, verifiedAudio } from '../src/netease.mjs';
+import { voiceSongMatches } from '../src/voice-search.mjs';
 
 test('save only the recognized session cookies and respect revocation', () => {
   const headers = new Headers();
@@ -37,4 +38,41 @@ test('search uses the logged-in session and normalizes song metadata', async t =
   assert.deepEqual(songs, [
     { id: 12, title: '南风', artist: '陈升', album: '夏', duration: 367, cover: '', vip: true },
   ]);
+});
+
+test('voice search rejects unrelated covers and ranks exact songs before concert versions', () => {
+  const tracks = [
+    { id: 1, title: '恰似你的温柔', artist: '其他歌手' },
+    { id: 2, title: '恰似你的温柔（Live）', artist: '蔡琴' },
+    { id: 3, title: '恰似你的温柔', artist: '蔡琴' },
+    { id: 4, title: '你的眼神', artist: '蔡琴 & 其他歌手' },
+  ];
+  const ids = (...args) => voiceSongMatches(tracks, ...args).map(song => song.id);
+  assert.deepEqual(ids('恰似你的温柔', { title: '恰似你的温柔', artist: '蔡琴' }), [3, 2]);
+  assert.deepEqual(ids('蔡琴的恰似你的温柔'), [3, 2]);
+  assert.deepEqual(ids('你的眼神 蔡琴'), [4]);
+  assert.deepEqual(ids('你的温柔', { title: '你的温柔', artist: '蔡琴' }), []);
+});
+
+test('account playlists exclude subscribed lists and preserve playlist track order', async t => {
+  t.mock.method(globalThis, 'fetch', async url => {
+    if (url.endsWith('/nuser/account/get')) return Response.json({ code: 200, profile: { userId: 42 } });
+    if (url.endsWith('/user/playlist')) return Response.json({ code: 200, playlist: [
+      { id: 15, name: '我喜欢的音乐', trackCount: 2, creator: { userId: 42 } },
+      { id: 16, name: '订阅歌单', trackCount: 10, creator: { userId: 9 } },
+    ] });
+    if (url.endsWith('/playlist/detail')) return Response.json({ code: 200, playlist: {
+      trackIds: [{ id: 2 }, { id: 1 }], tracks: [{ id: 1, name: '后一首' }],
+    } });
+    if (url.endsWith('/song/detail')) return Response.json({ code: 200, songs: [{ id: 2, name: '第一首' }] });
+    if (url.endsWith('/radio/get')) return Response.json({ code: 200, data: [
+      { id: 8, name: '漫游', artists: [{ name: '音乐人' }], album: { name: '专辑' }, duration: 180000 },
+    ] });
+    throw new Error(url);
+  });
+  const session = { deviceId: 'test', cookies: { MUSIC_U: 'authorized' } };
+  assert.deepEqual((await ownPlaylists(session)).map(list => list.id), [15]);
+  assert.deepEqual((await playlistTracks(15, session)).map(song => song.id), [2, 1]);
+  const tracks = await personalRadio(session);
+  assert.deepEqual(tracks.map(song => [song.title, song.artist, song.duration]), [['漫游', '音乐人', 180]]);
 });
