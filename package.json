@@ -1,0 +1,13 @@
+{
+  "name": "songloft-daily-recommendation",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "build": "songloft-plugin build",
+    "test": "node --test test/*.test.mjs"
+  },
+  "devDependencies": {
+    "@songloft/plugin-builder": "2.22.0",
+    "@songloft/plugin-sdk": "2.18.0"
+  }
+}

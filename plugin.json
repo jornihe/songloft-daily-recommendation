@@ -1,0 +1,12 @@
+{
+  "$schema": "https://raw.githubusercontent.com/songloft-org/plugin-toolchain/main/schemas/plugin.schema.json",
+  "name": "每日推荐",
+  "version": "1.0.0",
+  "description": "从本地曲库、收藏和近期播放选歌，每天刷新推荐歌单。收到小爱音箱的「放歌」口令时播放。",
+  "author": "jornihe",
+  "license": "Apache-2.0",
+  "entryPath": "daily-recommendation",
+  "main": "main.js",
+  "minHostVersion": "2.13.13",
+  "permissions": ["storage", "songs.read", "playlists.read", "playlists.write", "websocket"]
+}
