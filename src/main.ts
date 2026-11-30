@@ -244,7 +244,7 @@ function maintain() {
 }
 
 function reply(data: unknown, status = 200) {
-  return { status, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }, body: JSON.stringify(data) };
+  return { statusCode: status, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }, body: JSON.stringify(data) };
 }
 
 globalThis.onInit = async () => {

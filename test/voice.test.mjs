@@ -5,6 +5,7 @@ import { setImmediate as tick } from 'node:timers/promises';
 test('live default voice commands prefer the authorized daily songs and fall back to NAS', async () => {
   const calls = [];
   const storage = new Map();
+  storage.set('netease-device-v1', 'A'.repeat(52));
   const songs = Array.from({ length: 42 }, (_, index) => ({
     id: index + 100, type: 'local', title: '歌曲 ' + index,
     artist: '陈升', album: '专辑 ' + Math.floor(index / 3),
@@ -90,7 +91,7 @@ test('live default voice commands prefer the authorized daily songs and fall bac
     assert.equal(JSON.parse(reply.body).lastVoice.source, 'nas');
 
     const post = path => globalThis.onHTTPRequest({ path, method: 'POST' }).then(message => JSON.parse(message.body));
-    await post('/netease/login/start');
+    assert.match((await post('/netease/login/start')).url, /^https:\/\/music\.163\.com\/login/);
     assert.deepEqual(await post('/netease/login/check'), { state: 'authorized' });
     const status = await post('/netease/refresh');
     assert.equal(status.tracks, 1);
@@ -104,6 +105,7 @@ test('live default voice commands prefer the authorized daily songs and fall bac
     send('放歌', time + 2);
     await tick();
     assert.deepEqual(calls.map(command => command.playlist_id), [32, 33, 33, 32]);
+    assert.match((await post('/netease/login/start')).url, /^https:\/\/music\.163\.com\/login/);
   } finally {
     await globalThis.onDeinit();
   }

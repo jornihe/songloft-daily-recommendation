@@ -51,10 +51,11 @@ export async function startCloudLogin() {
   if (challenge && Date.now() < challengeUntil - 15000) {
     return { url: challenge.url, expiresAt: challengeUntil };
   }
-  let device = await load<string>(DEVICE_KEY);
-  if (!device) {
+  const savedDevice = await songloft.storage.get(DEVICE_KEY);
+  let device = typeof savedDevice === 'string' ? savedDevice : savedDevice?.id;
+  if (typeof device !== 'string' || !/^[A-F\d]{52}$/.test(device)) {
     device = createDeviceId();
-    await songloft.storage.set(DEVICE_KEY, device);
+    await songloft.storage.set(DEVICE_KEY, { id: device });
   }
   challenge = await beginLogin(device);
   challengeUntil = Date.now() + QR_LIFETIME;
@@ -67,7 +68,12 @@ export async function pollCloudLogin() {
   if (!pending || Date.now() >= challengeUntil) return 'expired';
   loginCheck = (async () => {
     const code = await checkLogin(pending);
-    if (pending !== challenge || code === 800) return 'expired';
+    if (pending !== challenge) return 'expired';
+    if (code === 800) {
+      challenge = undefined;
+      challengeUntil = 0;
+      return 'expired';
+    }
     if (code === 803) {
       const next = pending.session;
       await songloft.storage.set(SESSION_KEY, next);
