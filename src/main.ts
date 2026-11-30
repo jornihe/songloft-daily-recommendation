@@ -178,7 +178,10 @@ async function startNetEaseDaily(host: string, token: string, target: Target, pl
 }
 
 async function managePlay(source: Source, songId?: number) {
-  const cloud = source === 'netease' ? await prepareCloud(replacePlaylist) : undefined;
+  const [cloud, speaker] = await Promise.all([
+    source === 'netease' ? prepareCloud(replacePlaylist) : undefined,
+    resolveSpeaker(),
+  ]);
   if (source === 'netease' && !cloud) return reply({ error: 'netease_unavailable' }, 409);
   const playlistId = cloud?.playlistId ?? (await refresh()).playlistId;
   if (songId && !(await songloft.playlists.getSongs(playlistId, { limit: 51 })).some(song => song.id === songId)) {
@@ -187,7 +190,7 @@ async function managePlay(source: Source, songId?: number) {
   return playOnSpeaker(async ({ host, token, target }) => {
     return cloud ? startNetEaseDaily(host, token, target, playlistId, songId)
       : (await startSpeaker(host, token, target, playlistId, songId)).data?.current_song;
-  });
+  }, speaker);
 }
 
 async function saveAccountTracks(tracks: Awaited<ReturnType<typeof searchCloud>>) {
@@ -257,10 +260,15 @@ async function ownPlayback(id: number, songId?: number) {
   if (!(await listCloudPlaylists()).some(list => list.id === id)) throw new NeteaseError('playlist_not_found');
   const saved = await getSavedOwnPlaylist(id);
   if (saved?.song_count) {
-    if (songId === undefined) return { playlistId: saved.id, start: undefined };
-    const songs = await songloft.playlists.getSongs(saved.id, { limit: saved.song_count });
-    const song = songs.find(track => track.dedup_key === 'netease-own:' + songId);
-    if (song) return { playlistId: saved.id, start: song.id };
+    const songs = await songloft.playlists.getSongs(saved.id, {
+      limit: songId === undefined ? 1 : saved.song_count,
+    });
+    const song = songId === undefined ? songs[0] : songs.find(track => track.dedup_key === 'netease-own:' + songId);
+    if (song) {
+      const neteaseId = Number(song.dedup_key?.match(/^netease-own:(\d+)$/)?.[1]);
+      if (Number.isSafeInteger(neteaseId) && neteaseId > 0) void resolveSearchUrl(neteaseId).catch(() => {});
+      return { playlistId: saved.id, start: songId === undefined ? undefined : song.id };
+    }
   }
   const prepared = await prepareOwnPlaylist(id);
   return { playlistId: prepared.id, start: songId === undefined ? undefined : prepared.songs.get(songId) };
@@ -298,14 +306,18 @@ function syncAccountPlaylists(force = false) {
   })();
 }
 
-async function playOnSpeaker(start: (context: { host: string; token: string; target: Target }) => Promise<{
-  title: string; artist?: string;
-} | undefined>) {
+async function resolveSpeaker() {
   const { host, token } = await hostSession();
   const response = await api(host, token, MIOT + '/mina/devices', undefined, 'GET');
   const groups: Account[] = response.data;
   const targets = groups.flatMap(group => group.devices.filter(device => device.managed && device.deviceID)
     .map(device => ({ account_id: group.account_id, device_id: device.deviceID, name: device.name })));
+  return { host, token, targets };
+}
+
+async function playOnSpeaker(start: (context: { host: string; token: string; target: Target }) => Promise<{
+  title: string; artist?: string;
+} | undefined>, { host, token, targets }: Awaited<ReturnType<typeof resolveSpeaker>>) {
   if (!targets.length) return reply({ error: 'speaker_missing' }, 409);
   if (targets.length > 1) return reply({ error: 'speaker_ambiguous' }, 409);
   const currentSong = await start({ host, token, target: targets[0] });
@@ -593,7 +605,9 @@ globalThis.onHTTPRequest = async request => {
       const input = parseSearchRequest(request.body);
       const keyword = typeof input?.keyword === 'string' ? input.keyword.trim() : '';
       if (!keyword || keyword.length > 100) return reply({ error: 'invalid_keyword' }, 400);
-      return reply({ songs: await searchCloud(keyword) });
+      const songs = await searchCloud(keyword);
+      if (songs[0]) void resolveSearchUrl(songs[0].id).catch(() => {});
+      return reply({ songs });
     }
     if (request.path === '/netease/playlists' && request.method === 'GET') {
       return reply({ playlists: await listCloudPlaylists() });
@@ -608,11 +622,11 @@ globalThis.onHTTPRequest = async request => {
       const { id, songId } = parseSearchRequest(request.body) || {};
       if (!Number.isSafeInteger(id) || id <= 0) return reply({ error: 'invalid_playlist' }, 400);
       if (songId !== undefined && (!Number.isSafeInteger(songId) || songId <= 0)) return reply({ error: 'invalid_track' }, 400);
-      const { playlistId, start } = await ownPlayback(id, songId);
+      const [{ playlistId, start }, speaker] = await Promise.all([ownPlayback(id, songId), resolveSpeaker()]);
       if (songId !== undefined && start === undefined) return reply({ error: 'playlist_track_unavailable' }, 409);
       return await playOnSpeaker(async ({ host, token, target }) => {
         return (await startSpeaker(host, token, target, playlistId, start)).data?.current_song;
-      });
+      }, speaker);
     }
     if (request.path === '/netease/playlists/sync') {
       if (request.method === 'POST') syncAccountPlaylists(true);
@@ -627,8 +641,9 @@ globalThis.onHTTPRequest = async request => {
       if (!input || (requestedId !== undefined && (!Number.isSafeInteger(requestedId) || requestedId <= 0))) {
         return reply({ error: 'invalid_track' }, 400);
       }
+      const [speaker, managed] = await Promise.all([resolveSpeaker(), supportsNetEaseQueue()]);
+      if (!managed) throw new NeteaseError('speaker_queue_unavailable');
       return await playOnSpeaker(async ({ target }) => {
-        if (!(await supportsNetEaseQueue())) throw new NeteaseError('speaker_queue_unavailable');
         const song = await prepareRadioTrack(requestedId);
         if (!song) throw new NeteaseError('radio_no_full_audio');
         const result = await songloft.comm.call('miot', 'play-netease-radio', {
@@ -636,7 +651,7 @@ globalThis.onHTTPRequest = async request => {
         }, 16000);
         if (result?.success !== true || !result.data?.ok) throw new Error('speaker_play_failed');
         return result.data.currentSong;
-      });
+      }, speaker);
     }
     if (request.path === '/netease/play' && request.method === 'POST') {
       const input = parseSearchRequest(request.body);
@@ -645,12 +660,16 @@ globalThis.onHTTPRequest = async request => {
       if (!Number.isSafeInteger(id) || id <= 0 || !['browser', 'player', 'speaker'].includes(target)) {
         return reply({ error: 'invalid_track' }, 400);
       }
-      const url = await resolveSearchUrl(id);
-      if (!url) return reply({ error: 'full_stream_unavailable' }, 404);
-      if (target === 'browser') return reply({ url });
-      if (typeof input.track?.title !== 'string' || !input.track.title.trim()) {
+      if (target !== 'browser' && (typeof input.track?.title !== 'string' || !input.track.title.trim())) {
         return reply({ error: 'missing_track_metadata' }, 400);
       }
+      const [url, speaker, managed] = await Promise.all([
+        resolveSearchUrl(id),
+        target === 'speaker' ? resolveSpeaker() : undefined,
+        target === 'speaker' ? supportsNetEaseQueue() : false,
+      ]);
+      if (!url) return reply({ error: 'full_stream_unavailable' }, 404);
+      if (target === 'browser') return reply({ url });
       const text = (value: unknown) => typeof value === 'string' ? value.trim().slice(0, 200) : '';
       const track = {
         id, title: text(input.track.title), artist: text(input.track.artist), album: text(input.track.album),
@@ -661,7 +680,7 @@ globalThis.onHTTPRequest = async request => {
         return reply({ songId });
       }
       return await playOnSpeaker(async ({ host, token, target }) => {
-        if (!(await supportsNetEaseQueue())) {
+        if (!managed) {
           await api(host, token, MIOT + '/mina/play-url', { ...target, url });
           return undefined;
         }
@@ -672,7 +691,7 @@ globalThis.onHTTPRequest = async request => {
         }, 16000);
         if (result?.success !== true || !result.data?.ok) throw new Error('speaker_play_failed');
         return result.data.currentSong;
-      });
+      }, speaker!);
     }
     if (request.path === '/api/music/url' && request.method === 'POST') {
       const raw = request.body;

@@ -17,6 +17,7 @@ test('live default voice commands prefer the authorized daily songs and fall bac
   let failOnline = false;
   let cast;
   let socket;
+  let audioRequests = 0;
   globalThis.songloft = {
     storage: { get: key => storage.get(key), set: (key, value) => storage.set(key, value) },
     songs: {
@@ -83,6 +84,7 @@ test('live default voice commands prefer the authorized daily songs and fall bac
       ] });
     }
     if (url.endsWith('/player/url/v1')) {
+      audioRequests++;
       return Response.json({ code: 200, data: [
         { id: 9001, code: 200, url: 'https://m1.music.126.net/full.mp3', freeTrialInfo: null },
         { id: 9002, code: 200, url: 'https://m1.music.126.net/preview.mp3', freeTrialInfo: { end: 30 } },
@@ -174,6 +176,10 @@ test('live default voice commands prefer the authorized daily songs and fall bac
       album: '', cover: '', duration: 0,
     });
     assert.deepEqual(JSON.parse((await playTrack(9001, 'player')).body), { songId: cast.songId });
+    const warmedRequests = audioRequests;
+    const browserTrack = await playTrack(9001, 'browser');
+    assert.equal(JSON.parse(browserTrack.body).url, 'https://m1.music.126.net/full.mp3');
+    assert.equal(audioRequests, warmedRequests);
     assert.equal((await topone('只有试听')).code, 404);
     assert.equal((await topone('网络点播')).data.url, 'https://m1.music.126.net/full.mp3');
     const deferred = (await topone('网络点播', { 'X-Songloft-Resolve-Url': 'false' })).data;

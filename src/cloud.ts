@@ -21,7 +21,8 @@ let challengeUntil = 0;
 let loginCheck: Promise<string> | undefined;
 let list: CloudList | undefined;
 let refresh: Promise<CloudList | undefined> | undefined;
-let streamCache = new Map<number, Stream>();
+const streamCache = new Map<number, Stream>();
+const streamRequests = new Map<number, Promise<Stream | undefined>>();
 let available = new Set<number>();
 let checkedAt = 0;
 let backgroundAt = 0;
@@ -88,10 +89,13 @@ export async function pollCloudLogin() {
       await songloft.storage.set(SESSION_KEY, next);
       session = next;
       generation++;
+      refresh = undefined;
       challenge = undefined;
       checkedAt = 0;
       backgroundAt = 0;
+      selectedAt = 0;
       streamCache.clear();
+      streamRequests.clear();
       ownLists = undefined;
       firstPlaylist = undefined;
       radioQueue = [];
@@ -109,6 +113,14 @@ function songKey(id: number) {
   return 'netease-daily:' + id;
 }
 
+function rememberStreams(streams: Map<number, Stream>) {
+  for (const [id, stream] of streams) {
+    streamCache.delete(id);
+    streamCache.set(id, stream);
+  }
+  while (streamCache.size > 160) streamCache.delete(streamCache.keys().next().value!);
+}
+
 async function updateCloud(replaceSongs: ReplaceSongs, active: Session, epoch: number) {
   const now = Date.now();
   const day = recommendationDay(now);
@@ -120,7 +132,7 @@ async function updateCloud(replaceSongs: ReplaceSongs, active: Session, epoch: n
   if (epoch !== generation) return undefined;
   checkedAt = Date.now();
   if (!urls.size) throw new NeteaseError('no_full_length_streams');
-  for (const [id, url] of urls) streamCache.set(id, url);
+  rememberStreams(urls);
 
   const filtered = songs.filter((song, index) => urls.has(song.id) && songs.findIndex(item => item.id === song.id) === index);
   const playable = filtered.map(song => song.id);
@@ -161,9 +173,6 @@ async function updateCloud(replaceSongs: ReplaceSongs, active: Session, epoch: n
   await songloft.storage.set(LIST_KEY, next);
   list = next;
   available = new Set([...next.songIds, ...next.previousIds]);
-  for (const id of streamCache.keys()) {
-    if (!available.has(id)) streamCache.delete(id);
-  }
   selectedAt = Date.now();
   return next;
 }
@@ -171,27 +180,31 @@ async function updateCloud(replaceSongs: ReplaceSongs, active: Session, epoch: n
 export function prepareCloud(replaceSongs: ReplaceSongs, force = false) {
   const active = session;
   if (!active?.cookies.MUSIC_U) return Promise.resolve(undefined);
-  if (refresh) return refresh;
-  if (!force && list?.day === recommendationDay(Date.now()) && Date.now() - selectedAt < RECHECK) {
+  if (!force && selectedAt && list?.day === recommendationDay(Date.now()) && list.songIds.length) {
     return Promise.resolve(list);
   }
+  if (refresh) return refresh;
   backgroundAt = Date.now();
-  refresh = updateCloud(replaceSongs, active, generation).then(result => {
-    if (result) issue = '';
+  const epoch = generation;
+  const task = updateCloud(replaceSongs, active, epoch).then(result => {
+    if (generation === epoch && result) issue = '';
     return result;
   }).catch(error => {
+    if (generation !== epoch) return undefined;
     // Keep session data private and keep the NAS path available on any cloud failure.
     issue = error instanceof NeteaseError ? String(error.code) : 'network_or_host_error';
     selectedAt = 0;
     return undefined;
-  }).finally(() => { refresh = undefined; });
-  return refresh;
+  }).finally(() => { if (refresh === task) refresh = undefined; });
+  refresh = task;
+  return task;
 }
 
 export function maintainCloud(replaceSongs: ReplaceSongs) {
-  if (session?.cookies.MUSIC_U && list?.day !== recommendationDay(Date.now()) &&
-      Date.now() - backgroundAt >= RECHECK) {
-    void prepareCloud(replaceSongs);
+  const now = Date.now();
+  if (session?.cookies.MUSIC_U && now - backgroundAt >= RECHECK &&
+      (!selectedAt || list?.day !== recommendationDay(now))) {
+    void prepareCloud(replaceSongs, true);
   }
 }
 
@@ -255,12 +268,20 @@ export async function loadCloudPlaylist(id: number, cacheFirst = false) {
 export async function filterPlayableTracks(songs: Awaited<ReturnType<typeof playlistTracks>>) {
   const active = requireSession();
   const playable = new Set<number>();
+  let firstStreamSaved = false;
   for (let i = 0; i < songs.length; i += 120) {
     const batch = songs.slice(i, i + 120);
     const results = await Promise.all([batch.slice(0, 40), batch.slice(40, 80), batch.slice(80, 120)]
       .map(chunk => audioUrls(chunk.map(song => song.id), active)));
     if (session !== active || !active.cookies.MUSIC_U) throw new NeteaseError('login_required');
-    for (const result of results) for (const id of result.keys()) playable.add(id);
+    for (const result of results) {
+      for (const id of result.keys()) playable.add(id);
+      if (!firstStreamSaved && result.size) {
+        const first = result.entries().next().value!;
+        rememberStreams(new Map([first]));
+        firstStreamSaved = true;
+      }
+    }
   }
   return songs.filter(song => playable.has(song.id));
 }
@@ -275,6 +296,7 @@ async function fillRadioQueue(active: Session) {
       if (!pending.length) continue;
       const urls = await audioUrls(pending.map(song => song.id), active);
       if (session !== active) return;
+      rememberStreams(urls);
       radioQueue = pending.flatMap(song => {
         const stream = urls.get(song.id);
         return stream ? [{ song, stream }] : [];
@@ -313,9 +335,19 @@ export async function nextRadioSong(songId?: number) {
 
 export async function resolveSearchUrl(id: number) {
   const active = requireSession();
-  const stream = (await audioUrls([id], active)).get(id);
-  if (session !== active || !active.cookies.MUSIC_U) throw new NeteaseError('login_required');
-  return stream?.url;
+  const cached = streamCache.get(id);
+  if (cached && Date.now() < cached.until) return cached.url;
+  let pending = streamRequests.get(id);
+  if (!pending) {
+    const request = audioUrls([id], active).then(streams => {
+      if (session !== active || !active.cookies.MUSIC_U) throw new NeteaseError('login_required');
+      rememberStreams(streams);
+      return streams.get(id);
+    }).finally(() => { if (streamRequests.get(id) === request) streamRequests.delete(id); });
+    streamRequests.set(id, request);
+    pending = request;
+  }
+  return (await pending)?.url;
 }
 
 export async function findCloudVoiceSong(keyword: string, hint?: { title?: string; artist?: string }) {
@@ -324,19 +356,15 @@ export async function findCloudVoiceSong(keyword: string, hint?: { title?: strin
   const songs = voiceSongMatches(await searchSongs(term, active), keyword, hint);
   const urls = await audioUrls(songs.map(song => song.id), active);
   if (session !== active || !active.cookies.MUSIC_U) return undefined;
+  rememberStreams(urls);
   const song = songs.find(candidate => urls.has(candidate.id));
   return song && { song, url: urls.get(song.id).url };
 }
 
 export async function resolveCloudUrl(id: number) {
   if (!session?.cookies.MUSIC_U || !Number.isSafeInteger(id) || !available.has(id)) return undefined;
-  const cached = streamCache.get(id);
-  if (cached && Date.now() < cached.until) return cached.url;
   try {
-    const fresh = (await audioUrls([id], session)).get(id);
-    if (!fresh) return undefined;
-    streamCache.set(id, fresh);
-    return fresh.url;
+    return await resolveSearchUrl(id);
   } catch {
     return undefined;
   }
