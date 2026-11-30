@@ -15,6 +15,7 @@ test('live default voice commands prefer the authorized daily songs and fall bac
   const owned = new Map();
   const items = new Map();
   let failOnline = false;
+  let cast;
   let socket;
   globalThis.songloft = {
     storage: { get: key => storage.get(key), set: (key, value) => storage.set(key, value) },
@@ -65,6 +66,11 @@ test('live default voice commands prefer the authorized daily songs and fall bac
         { deviceID: 'inactive', managed: false, name: '旧音箱' },
       ] }] });
     }
+    if (url.endsWith('/mina/play-url')) {
+      assert.equal(options.method, 'POST');
+      cast = JSON.parse(options.body);
+      return Response.json({ success: true });
+    }
     const command = JSON.parse(options.body);
     calls.push({ url, ...command });
     if (failOnline && command.playlist_id === 33) return Response.json({ success: false });
@@ -98,6 +104,10 @@ test('live default voice commands prefer the authorized daily songs and fall bac
     assert.equal(JSON.parse(reply.body).lastVoice.source, 'nas');
 
     const post = path => globalThis.onHTTPRequest({ path, method: 'POST' }).then(message => JSON.parse(message.body));
+    const playTrack = (id, target) => globalThis.onHTTPRequest({
+      path: '/netease/play', method: 'POST', body: JSON.stringify({ id, target }),
+    });
+    assert.equal((await playTrack(9001, 'speaker')).statusCode, 401);
     const challenge = await post('/netease/login/start');
     assert.match(challenge.url, /^https:\/\/music\.163\.com\/login/);
     assert.ok(challenge.matrix.length > 20);
@@ -126,6 +136,14 @@ test('live default voice commands prefer the authorized daily songs and fall bac
     assert.deepEqual(JSON.parse(played.body), { accepted: true, speaker: 'Xiaomi 智能音箱 Pro' });
     assert.equal(calls.at(-1).device_id, 'speaker');
     assert.equal(calls.at(-1).playlist_id, 32);
+    assert.equal((await playTrack(9002, 'speaker')).statusCode, 404);
+    assert.equal(cast, undefined);
+    assert.deepEqual(JSON.parse((await playTrack(9001, 'speaker')).body), {
+      accepted: true, speaker: 'Xiaomi 智能音箱 Pro',
+    });
+    assert.deepEqual(cast, {
+      account_id: 'account', device_id: 'speaker', url: 'https://m1.music.126.net/full.mp3',
+    });
     assert.match((await post('/netease/login/start')).url, /^https:\/\/music\.163\.com\/login/);
   } finally {
     await globalThis.onDeinit();

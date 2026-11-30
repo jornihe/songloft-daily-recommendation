@@ -1,4 +1,4 @@
-import { audioUrls, beginLogin, checkLogin, createDeviceId, dailySongs, NeteaseError } from './netease.mjs';
+import { audioUrls, beginLogin, checkLogin, createDeviceId, dailySongs, NeteaseError, searchSongs } from './netease.mjs';
 import { recommendationDay } from './selection.mjs';
 
 const SESSION_KEY = 'netease-session-v1';
@@ -191,6 +191,25 @@ export async function withCloudDeadline<T>(task: Promise<T>, timeout: number): P
   } finally {
     if (timer != null) clearTimeout(timer);
   }
+}
+
+function requireSession(): Session {
+  if (!session?.cookies.MUSIC_U) throw new NeteaseError('login_required');
+  return session;
+}
+
+export async function searchCloud(keyword: string) {
+  const active = requireSession();
+  const songs = await searchSongs(keyword, active);
+  if (session !== active || !active.cookies.MUSIC_U) throw new NeteaseError('login_required');
+  return songs;
+}
+
+export async function resolveSearchUrl(id: number) {
+  const active = requireSession();
+  const stream = (await audioUrls([id], active)).get(id);
+  if (session !== active || !active.cookies.MUSIC_U) throw new NeteaseError('login_required');
+  return stream?.url;
 }
 
 export async function resolveCloudUrl(id: number) {

@@ -101,17 +101,32 @@ function musicUrl(value) {
     ? https : '';
 }
 
-export async function dailySongs(session) {
-  const data = await post('/api/v3/discovery/recommend/songs', {}, session, [200], 5000);
-  if (!Array.isArray(data.data?.dailySongs)) throw new NeteaseError('recommendation_unavailable');
-  return data.data.dailySongs.slice(0, 50).flatMap(item => {
-    if (!Number.isSafeInteger(item.id) || item.id <= 0 || typeof item.name !== 'string' || !item.name.trim()) return [];
+function trackList(items, limit) {
+  return items.slice(0, limit).flatMap(item => {
+    if (!Number.isSafeInteger(item?.id) || item.id <= 0 || typeof item.name !== 'string' || !item.name.trim()) return [];
     return [{
       id: item.id, title: item.name, artist: (item.ar || []).map(artist => artist.name).filter(Boolean).join(' & '),
       album: item.al?.name || '', duration: Number(item.dt || 0) / 1000,
       cover: musicUrl(item.al?.picUrl),
+      vip: item.fee === 1,
     }];
   });
+}
+
+export async function dailySongs(session) {
+  const data = await post('/api/v3/discovery/recommend/songs', {}, session, [200], 5000);
+  if (!Array.isArray(data.data?.dailySongs)) throw new NeteaseError('recommendation_unavailable');
+  return trackList(data.data.dailySongs, 50);
+}
+
+export async function searchSongs(keyword, session) {
+  const data = await post('/api/cloudsearch/pc', {
+    s: keyword, type: 1, limit: 24, offset: 0, total: true,
+  }, session);
+  if (!data.result || (data.result.songs != null && !Array.isArray(data.result.songs))) {
+    throw new NeteaseError('search_unavailable');
+  }
+  return trackList(data.result.songs || [], 24);
 }
 
 export function verifiedAudio(rows, ids, now = Date.now()) {

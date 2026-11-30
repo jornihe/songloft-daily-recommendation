@@ -93,6 +93,40 @@ h1 { margin-top: 2px; font-size: clamp(29px, 4vw, 43px); line-height: 1.12; lett
 .play:not(:disabled):hover { filter: brightness(.94); border-color: var(--daily-action); }
 .play-mark { width: 0; height: 0; border-left: 9px solid currentColor; border-top: 5px solid transparent; border-bottom: 5px solid transparent; }
 
+.search-library { margin-top: 18px; padding: 17px; border: 1px solid var(--daily-border); border-radius: 14px; background: var(--daily-panel); }
+.search-library h2 { margin-bottom: 10px; font-size: 18px; }
+.search-form { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
+.search-form input {
+  min-width: 0;
+  padding: 7px 11px;
+  border: 1px solid var(--daily-border);
+  border-radius: 9px;
+  color: var(--daily-text);
+  background: var(--daily-bg);
+  font: inherit;
+}
+.search-form input::placeholder { color: var(--daily-muted); }
+.search-form input:focus-visible { outline: 2px solid var(--daily-blue); outline-offset: 2px; }
+#search-feedback { margin-top: 9px; color: var(--daily-muted); font-size: 14px; }
+#search-feedback[data-state="error"] { color: var(--daily-accent); }
+.search-player { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 18px; margin-top: 14px; }
+.search-player audio { width: min(100%, 320px); height: 42px; }
+.search-results { margin: 12px 0 0; padding: 0; list-style: none; }
+.search-result {
+  display: grid;
+  grid-template-columns: 42px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 11px;
+  min-height: 58px;
+  border-top: 1px solid var(--daily-border);
+}
+.search-cover { width: 42px; height: 42px; border-radius: 7px; object-fit: cover; background: var(--daily-bg); }
+.search-result .actions { justify-content: flex-end; }
+.search-result .action { min-height: 34px; padding: 4px 9px; font-size: 13px; }
+.search-title, .search-meta { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.search-title { font-weight: 650; }
+.search-meta { font-size: 13px; color: var(--daily-muted); }
+
 .library { margin-top: 24px; }
 .library-toolbar { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; align-items: center; margin-bottom: 13px; }
 .sources { display: flex; gap: 3px; max-width: 100%; padding: 3px; border: 1px solid var(--daily-border); border-radius: 11px; }
@@ -132,4 +166,8 @@ dialog::backdrop { background: rgb(0 0 0 / 64%); }
   .track-order { width: 31px; padding-inline: 4px; }
   .album-column { display: none; }
   .time-column { width: 53px; }
+  .search-library { padding: 13px; }
+  .search-result { gap: 7px; grid-template-columns: 34px minmax(0, 1fr) auto; }
+  .search-cover { width: 34px; height: 34px; }
+  .search-result .action { padding-inline: 6px; }
 }

@@ -29,6 +29,20 @@
       </div>
     </section>
 
+    <section class="search-library" aria-labelledby="search-heading">
+      <h2 id="search-heading">网易云搜歌</h2>
+      <form id="cloud-search" class="search-form">
+        <input type="search" id="search-keyword" placeholder="输入歌名或歌手" aria-label="歌名或歌手" maxlength="100" required>
+        <button type="submit" class="action play" id="search-button" disabled>搜索</button>
+      </form>
+      <p id="search-feedback" role="status" hidden></p>
+      <div class="search-player" id="search-player" hidden>
+        <p id="now-playing"></p>
+        <audio id="search-audio" controls preload="none"></audio>
+      </div>
+      <ul id="search-results" class="search-results" aria-label="搜索结果" hidden></ul>
+    </section>
+
     <section class="library" aria-label="推荐歌单">
       <div class="library-toolbar">
         <div class="sources" role="tablist" aria-label="推荐来源">

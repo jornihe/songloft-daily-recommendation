@@ -21,12 +21,19 @@ const code = get('login-code');
 const loginStatus = get('login-status');
 const newCode = get('new-code');
 const tabs = [...document.querySelectorAll('[role="tab"]')];
+const searchForm = get('cloud-search');
+const searchKeyword = get('search-keyword');
+const searchButton = get('search-button');
+const searchFeedback = get('search-feedback');
+const searchResults = get('search-results');
+const searchAudio = get('search-audio');
 
 let data;
 let source = 'netease';
 let busy = false;
 let loginAttempt = 0;
 let pollTimer;
+let searchBusy = false;
 
 function setTheme(theme) {
   document.documentElement.dataset.dailyTheme = theme === 'light' ? 'light' : 'dark';
@@ -110,7 +117,116 @@ function updateButtons() {
   refreshButton.disabled = !data?.netease.authorized || busy;
   playButton.disabled = !data?.[source]?.songs.length || busy ||
     (source === 'netease' && !data.netease.authorized);
+  const unavailable = !data?.netease.authorized;
+  searchKeyword.disabled = unavailable;
+  searchButton.disabled = unavailable || searchBusy;
 }
+
+function showSearchStatus(message, isError = false) {
+  searchFeedback.hidden = !message;
+  searchFeedback.textContent = message;
+  searchFeedback.dataset.state = isError ? 'error' : '';
+}
+
+function renderSearchResults(songs) {
+  const fragment = document.createDocumentFragment();
+  for (const song of songs) {
+    const row = document.createElement('li');
+    row.className = 'search-result';
+    const cover = document.createElement(song.cover ? 'img' : 'div');
+    cover.className = 'search-cover';
+    if (song.cover) {
+      cover.src = song.cover;
+      cover.alt = '';
+      cover.loading = 'lazy';
+    }
+    const text = document.createElement('div');
+    const title = document.createElement('p');
+    title.className = 'search-title';
+    title.textContent = song.title;
+    const detail = document.createElement('p');
+    detail.className = 'search-meta';
+    detail.textContent = [song.artist, song.album, song.vip ? 'VIP' : ''].filter(Boolean).join(' · ');
+    text.append(title, detail);
+
+    const actions = document.createElement('div');
+    actions.className = 'actions';
+    for (const [target, label] of [['browser', '播放'], ['speaker', '音箱']]) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'action';
+      button.textContent = label;
+      button.setAttribute('aria-label', target === 'speaker' ? '在音箱播放' + song.title : '播放' + song.title);
+      button.addEventListener('click', () => playSearchResult(song, target, button));
+      actions.append(button);
+    }
+    row.append(cover, text, actions);
+    fragment.append(row);
+  }
+  searchResults.replaceChildren(fragment);
+  searchResults.hidden = !songs.length;
+}
+
+function searchFailure(error, fallback) {
+  const message = String(error?.message || '');
+  if (/login_required|401|301/.test(message)) return '请重新扫码登录网易云。';
+  if (message.includes('full_stream_unavailable')) return '网易云未返回完整音频，请选择另一个版本。';
+  if (message.includes('speaker_missing')) return '没有找到已接管的小米音箱。';
+  if (message.includes('speaker_ambiguous')) return '有多台已接管音箱，请先在智能音箱设置里选定设备。';
+  return fallback;
+}
+
+let playRequestRunning = false;
+async function playSearchResult(song, target, button) {
+  if (playRequestRunning) return;
+  playRequestRunning = true;
+  button.disabled = true;
+  showSearchStatus('正在准备《' + song.title + '》…');
+  try {
+    const result = await host.apiPost('/netease/play', { id: song.id, target });
+    if (target === 'speaker' && result.accepted) {
+      searchAudio.pause();
+      showSearchStatus('已发送到' + (result.speaker || '小米音箱') + '。');
+      return;
+    }
+    if (!result.url) throw new Error(result.error);
+    searchAudio.src = result.url;
+    get('now-playing').textContent = [song.title, song.artist].filter(Boolean).join(' · ');
+    get('search-player').hidden = false;
+    showSearchStatus();
+    await searchAudio.play().catch(() => showSearchStatus('点击播放器上的播放按钮继续。'));
+  } catch (error) {
+    showSearchStatus(searchFailure(error, '播放失败，请稍后重试。'), true);
+  } finally {
+    button.disabled = false;
+    playRequestRunning = false;
+  }
+}
+
+searchAudio.addEventListener('error', () => {
+  showSearchStatus('音频加载失败，请重新点播放获取地址。', true);
+});
+
+searchForm.addEventListener('submit', async event => {
+  event.preventDefault();
+  const keyword = searchKeyword.value.trim();
+  if (searchBusy || !data?.netease.authorized || !keyword) return;
+  searchBusy = true;
+  updateButtons();
+  renderSearchResults([]);
+  showSearchStatus('正在搜索…');
+  try {
+    const { songs } = await host.apiPost('/netease/search', { keyword });
+    if (!Array.isArray(songs)) throw new Error('search_unavailable');
+    renderSearchResults(songs);
+    showSearchStatus(songs.length ? '' : '没有找到歌曲，试试歌名加歌手。');
+  } catch (error) {
+    showSearchStatus(searchFailure(error, '搜索失败，请稍后重试。'), true);
+  } finally {
+    searchBusy = false;
+    updateButtons();
+  }
+});
 
 async function load() {
   const result = await host.apiGet('/manage');

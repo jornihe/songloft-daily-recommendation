@@ -2,7 +2,8 @@ import {
   chooseSongs, isDailyCommand, PLAYLIST_NAME, PLAY_PHRASE, recommendationDay, SIZE,
 } from './selection.mjs';
 import {
-  cloudStatus, initCloud, maintainCloud, pollCloudLogin, prepareCloud, resolveCloudUrl, startCloudLogin, withCloudDeadline,
+  cloudStatus, initCloud, maintainCloud, pollCloudLogin, prepareCloud, resolveCloudUrl, resolveSearchUrl, searchCloud,
+  startCloudLogin, withCloudDeadline,
 } from './cloud.ts';
 import { NeteaseError } from './netease.mjs';
 import qrCode from 'qrcode-generator/qrcode.js';
@@ -148,6 +149,10 @@ async function managePlay(source: Source) {
   const cloud = source === 'netease' ? await prepareCloud(replacePlaylist) : undefined;
   if (source === 'netease' && !cloud) return reply({ error: 'netease_unavailable' }, 409);
   const playlistId = cloud?.playlistId ?? (await refresh()).playlistId;
+  return playOnSpeaker(({ host, token, target }) => startSpeaker(host, token, target, playlistId));
+}
+
+async function playOnSpeaker(start: (context: { host: string; token: string; target: Target }) => Promise<unknown>) {
   const { host, token } = await hostSession();
   const response = await api(host, token, MIOT + '/mina/devices', undefined, 'GET');
   const groups: Account[] = response.data;
@@ -155,8 +160,17 @@ async function managePlay(source: Source) {
     .map(device => ({ account_id: group.account_id, device_id: device.deviceID, name: device.name })));
   if (!targets.length) return reply({ error: 'speaker_missing' }, 409);
   if (targets.length > 1) return reply({ error: 'speaker_ambiguous' }, 409);
-  await startSpeaker(host, token, targets[0], playlistId);
+  await start({ host, token, target: targets[0] });
   return reply({ accepted: true, speaker: targets[0].name });
+}
+
+function parseSearchRequest(raw: string | Uint8Array | undefined) {
+  if (!raw || raw.length > 2048) return undefined;
+  try {
+    return JSON.parse(typeof raw === 'string' ? raw : new TextDecoder().decode(raw));
+  } catch {
+    return undefined;
+  }
 }
 
 async function managementData() {
@@ -359,6 +373,26 @@ globalThis.onHTTPRequest = async request => {
       await prepareCloud(replacePlaylist, true);
       return reply(cloudStatus());
     }
+    if (request.path === '/netease/search' && request.method === 'POST') {
+      const input = parseSearchRequest(request.body);
+      const keyword = typeof input?.keyword === 'string' ? input.keyword.trim() : '';
+      if (!keyword || keyword.length > 100) return reply({ error: 'invalid_keyword' }, 400);
+      return reply({ songs: await searchCloud(keyword) });
+    }
+    if (request.path === '/netease/play' && request.method === 'POST') {
+      const input = parseSearchRequest(request.body);
+      const id = input?.id;
+      const target = input?.target;
+      if (!Number.isSafeInteger(id) || id <= 0 || (target !== 'browser' && target !== 'speaker')) {
+        return reply({ error: 'invalid_track' }, 400);
+      }
+      const url = await resolveSearchUrl(id);
+      if (!url) return reply({ error: 'full_stream_unavailable' }, 404);
+      if (target === 'browser') return reply({ url });
+      return await playOnSpeaker(({ host, token, target }) => api(host, token, MIOT + '/mina/play-url', {
+        account_id: target.account_id, device_id: target.device_id, url,
+      }));
+    }
     if (request.path === '/api/music/url' && request.method === 'POST') {
       const raw = request.body;
       if (!raw || raw.length > 10000) return reply({ error: 'missing_source_data' }, 400);
@@ -368,6 +402,7 @@ globalThis.onHTTPRequest = async request => {
       return url ? reply({ url }) : reply({ error: 'source_unavailable' }, 404);
     }
   } catch (error) {
+    if (error instanceof NeteaseError && error.code === 'login_required') return reply({ error: error.code }, 401);
     return reply({ error: error instanceof NeteaseError ? String(error.code) : 'request_failed' }, 502);
   }
   return reply({ error: 'not_found' }, 404);
