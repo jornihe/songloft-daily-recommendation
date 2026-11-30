@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { setImmediate as tick } from 'node:timers/promises';
 
-test('the plugin starts today’s playlist only for a live default voice command', async () => {
+test('live default voice commands prefer the authorized daily songs and fall back to NAS', async () => {
   const calls = [];
   const storage = new Map();
   const songs = Array.from({ length: 42 }, (_, index) => ({
@@ -10,17 +10,27 @@ test('the plugin starts today’s playlist only for a live default voice command
     artist: '陈升', album: '专辑 ' + Math.floor(index / 3),
   }));
   const list = { id: 32, name: '每日推荐' };
-  let items = [];
+  const online = { id: 33, name: '网易云每日推荐' };
+  const owned = new Map();
+  const items = new Map();
+  let failOnline = false;
   let socket;
   globalThis.songloft = {
     storage: { get: key => storage.get(key), set: (key, value) => storage.set(key, value) },
-    songs: { list: () => songs },
+    songs: {
+      list: () => songs,
+      create: records => records.map((song, index) => ({ id: 700 + index, dedup_key: song.dedupKey })),
+    },
     playlists: {
-      list: () => storage.has('daily-playlist') ? [list] : [],
-      create: () => list,
-      getById: () => list,
-      getSongs: id => id === 1 ? [] : items,
-      replaceSongs: (_id, ids) => { items = ids.map(id => songs.find(song => song.id === id)); },
+      list: () => [...owned.values()],
+      create: ({ name }) => {
+        const created = name === list.name ? list : online;
+        owned.set(created.id, created);
+        return created;
+      },
+      getById: id => owned.get(id),
+      getSongs: id => items.get(id) || [],
+      replaceSongs: (id, ids) => { items.set(id, ids.map(id => ({ id }))); },
     },
     plugin: { getHostUrl: async () => 'http://songloft.local', getToken: async () => 'test-token' },
     events: { onPlayEvent: () => {} },
@@ -31,7 +41,25 @@ test('the plugin starts today’s playlist only for a live default voice command
     close() {}
   };
   globalThis.fetch = async (url, options) => {
-    calls.push({ url, ...JSON.parse(options.body) });
+    if (url.endsWith('/qrcode/unikey')) return Response.json({ code: 200, unikey: 'mock-login-key' });
+    if (url.endsWith('/qrcode/client/login')) {
+      return Response.json({ code: 803 }, { headers: { 'Set-Cookie': 'MUSIC_U=mock-session; HttpOnly' } });
+    }
+    if (url.endsWith('/discovery/recommend/songs')) {
+      return Response.json({ code: 200, data: { dailySongs: [
+        { id: 9001, name: '网络日推 1', ar: [{ name: '歌手' }], dt: 123000 },
+        { id: 9002, name: '网络日推 2', ar: [{ name: '歌手' }], dt: 120000 },
+      ] } });
+    }
+    if (url.endsWith('/player/url/v1')) {
+      return Response.json({ code: 200, data: [
+        { id: 9001, code: 200, url: 'https://m1.music.126.net/full.mp3', freeTrialInfo: null },
+        { id: 9002, code: 200, url: 'https://m1.music.126.net/preview.mp3', freeTrialInfo: { end: 30 } },
+      ] });
+    }
+    const command = JSON.parse(options.body);
+    calls.push({ url, ...command });
+    if (failOnline && command.playlist_id === 33) return Response.json({ success: false });
     return Response.json({ success: true });
   };
   await import('../src/main.ts');
@@ -52,14 +80,30 @@ test('the plugin starts today’s playlist only for a live default voice command
     send('放歌');
     send('放歌');
     await tick();
-    assert.equal(items.length, 30);
+    assert.equal(items.get(32).length, 30);
     assert.deepEqual(calls, [{
       url: 'http://songloft.local/api/v1/jsplugin/miot/player/play',
       account_id: 'account', device_id: 'speaker', playlist_id: 32,
       start_position: 'first', play_mode: 'order',
     }]);
     const reply = await globalThis.onHTTPRequest({ path: '/status', method: 'GET' });
-    assert.equal(JSON.parse(reply.body).lastVoice.state, 'accepted');
+    assert.equal(JSON.parse(reply.body).lastVoice.source, 'nas');
+
+    const post = path => globalThis.onHTTPRequest({ path, method: 'POST' }).then(message => JSON.parse(message.body));
+    await post('/netease/login/start');
+    assert.deepEqual(await post('/netease/login/check'), { state: 'authorized' });
+    const status = await post('/netease/refresh');
+    assert.equal(status.tracks, 1);
+    assert.equal(status.recommended, 2);
+    assert.deepEqual(items.get(33), [{ id: 700 }]);
+    send('放歌', time + 1);
+    await tick();
+    assert.deepEqual(calls.map(command => command.playlist_id), [32, 33]);
+
+    failOnline = true;
+    send('放歌', time + 2);
+    await tick();
+    assert.deepEqual(calls.map(command => command.playlist_id), [32, 33, 33, 32]);
   } finally {
     await globalThis.onDeinit();
   }

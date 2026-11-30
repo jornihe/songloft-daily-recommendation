@@ -1,6 +1,10 @@
 import {
   chooseSongs, isDailyCommand, PLAYLIST_NAME, PLAY_PHRASE, recommendationDay, SIZE,
 } from './selection.mjs';
+import {
+  cloudStatus, initCloud, maintainCloud, pollCloudLogin, prepareCloud, resolveCloudUrl, startCloudLogin, withCloudDeadline,
+} from './cloud.ts';
+import { NeteaseError } from './netease.mjs';
 
 const DAY = 86_400_000;
 const LIST_KEY = 'daily-playlist';
@@ -23,7 +27,7 @@ let initialized = false;
 let connecting = false;
 let generation = 0;
 let healthySince: number | undefined;
-let lastVoice: { timestamp: number; state: string; playlistId?: number } | undefined;
+let lastVoice: { timestamp: number; state: string; playlistId?: number; source?: string } | undefined;
 let lastRefreshIssue = '';
 const newest = new Map<string, number>();
 
@@ -131,20 +135,31 @@ async function api(host: string, token: string, path: string, body: unknown, met
 
 async function playDaily(msg: Utterance, scope: string, currentGeneration: number) {
   const timestamp = msg.timestamp;
+  const current = () => initialized && currentGeneration === generation && newest.get(scope) === timestamp;
   lastVoice = { timestamp, state: 'matched' };
   try {
-    const state = await refresh();
     const { host, token } = await hostSession();
-    if (!initialized || currentGeneration !== generation || newest.get(scope) !== timestamp) {
-      return;
+    const start = async (playlistId: number, source: 'netease' | 'nas') => {
+      if (!current()) return;
+      await api(host, token, MIOT + '/player/play', {
+        account_id: msg.account_id, device_id: msg.device_id,
+        playlist_id: playlistId, start_position: 'first', play_mode: 'order',
+      });
+      if (current()) lastVoice = { timestamp, state: 'accepted', playlistId, source };
+    };
+    const online = await withCloudDeadline(prepareCloud(replacePlaylist), 6300);
+    if (!current()) return;
+    if (online) {
+      try {
+        await start(online.playlistId, 'netease');
+        return;
+      } catch {
+        songloft.log.warn('[每日推荐] 网易云起播失败，改播 NAS 歌单');
+      }
     }
-    await api(host, token, MIOT + '/player/play', {
-      account_id: msg.account_id, device_id: msg.device_id,
-      playlist_id: state.playlistId, start_position: 'first', play_mode: 'order',
-    });
-    lastVoice = { timestamp, state: 'accepted', playlistId: state.playlistId };
+    if (current()) await start((await refresh()).playlistId, 'nas');
   } catch {
-    lastVoice = { timestamp, state: 'failed' };
+    if (current()) lastVoice = { timestamp, state: 'failed' };
     songloft.log.warn('[每日推荐] 没能将歌单发送到音箱');
   }
 }
@@ -222,19 +237,21 @@ function record(songId: number, type: 'finish' | 'skip') {
 
 function maintain() {
   if (!socket) void connect();
+  maintainCloud(replacePlaylist);
   if (!playlist || playlist.editions[0]?.day !== recommendationDay(Date.now())) {
     void refresh().catch(() => songloft.log.warn('[每日推荐] 刷新失败，将重试'));
   }
 }
 
 function reply(data: unknown, status = 200) {
-  return { status, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) };
+  return { status, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }, body: JSON.stringify(data) };
 }
 
 globalThis.onInit = async () => {
   generation++;
   playlist = await load<PlaylistState>(LIST_KEY);
   history = await load<History>(HISTORY_KEY) || {};
+  await initCloud();
   initialized = true;
   songloft.events.onPlayEvent(async event => {
     if (event.song.type === 'local' && (event.type === 'finish' || event.type === 'skip')) {
@@ -253,6 +270,7 @@ globalThis.onDeinit = async () => {
   const connection = socket;
   socket = undefined;
   if (connection) connection.close();
+  songloft.events.offPlayEvent?.();
   await activityWrite.catch(() => {});
 };
 
@@ -262,8 +280,32 @@ globalThis.onHTTPRequest = async request => {
       playlistName: PLAYLIST_NAME, phrase: PLAY_PHRASE, playlistId: playlist?.playlistId,
       date: playlist?.editions[0]?.day, songs: playlist?.editions[0]?.ids?.length || 0,
       historySongs: Object.keys(history).length, refreshRunning: !!refreshTask,
-      voiceConnected: !!healthySince, lastVoice, lastRefreshIssue,
+      voiceConnected: !!healthySince, lastVoice, lastRefreshIssue, netease: cloudStatus(),
     });
+  }
+  try {
+    if (request.path === '/netease/login/start' && request.method === 'POST') {
+      return reply(await startCloudLogin());
+    }
+    if (request.path === '/netease/login/check' && request.method === 'POST') {
+      const state = await pollCloudLogin();
+      if (state === 'authorized') void prepareCloud(replacePlaylist, true);
+      return reply({ state });
+    }
+    if (request.path === '/netease/refresh' && request.method === 'POST') {
+      await prepareCloud(replacePlaylist, true);
+      return reply(cloudStatus());
+    }
+    if (request.path === '/api/music/url' && request.method === 'POST') {
+      const raw = request.body;
+      if (!raw || raw.length > 10000) return reply({ error: 'missing_source_data' }, 400);
+      const body = JSON.parse(typeof raw === 'string' ? raw : String.fromCharCode(...raw));
+      const source = typeof body.source_data === 'string' ? JSON.parse(body.source_data) : body.source_data;
+      const url = await resolveCloudUrl(Number(source?.id));
+      return url ? reply({ url }) : reply({ error: 'source_unavailable' }, 404);
+    }
+  } catch (error) {
+    return reply({ error: error instanceof NeteaseError ? String(error.code) : 'request_failed' }, 502);
   }
   return reply({ error: 'not_found' }, 404);
 };

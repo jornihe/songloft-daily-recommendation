@@ -1,0 +1,136 @@
+import { ecb } from '@noble/ciphers/aes.js';
+import { md5 } from '@noble/hashes/legacy.js';
+import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils.js';
+
+const WEB_ORIGIN = 'https://music.163.com';
+const API_ORIGIN = 'https://interfacepc.music.163.com';
+const CLIENT_VERSION = '3.1.17.204416';
+const USER_AGENT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 ' +
+  'Chrome/91.0.4472.164 Safari/537.36 NeteaseMusicDesktop/' + CLIENT_VERSION;
+// Public client protocol constant. A logged-in request still needs the user's session.
+const PROTOCOL_KEY = utf8ToBytes('e82ckenh8dichen8');
+const COOKIE_NAMES = ['MUSIC_U', '__csrf', 'NMTID'];
+
+export function readSessionCookies(headers, previous = {}) {
+  const next = { ...previous };
+  const lines = typeof headers.getSetCookie === 'function'
+    ? headers.getSetCookie()
+    : (headers.get('set-cookie') || '').split(/,(?=\s*[^ ,;=]+=)/);
+  for (const line of lines) {
+    const pair = /^\s*([^=;]+)=([^;]*)/.exec(line);
+    if (!pair || !COOKIE_NAMES.includes(pair[1])) continue;
+    const maxAge = /;\s*max-age=(-?\d+)/i.exec(line);
+    const expires = /;\s*expires=([^;]+)/i.exec(line);
+    const expired = maxAge ? Number(maxAge[1]) <= 0 : expires && Date.parse(expires[1]) <= Date.now();
+    if (!pair[2] || expired) delete next[pair[1]];
+    else if (/^[^\s;,]+$/.test(pair[2])) next[pair[1]] = pair[2];
+  }
+  return next;
+}
+
+function encryptedPayload(path, input) {
+  const text = JSON.stringify(input);
+  const digest = bytesToHex(md5(utf8ToBytes('nobody' + path + 'use' + text + 'md5forencrypt')));
+  const data = utf8ToBytes([path, text, digest].join('-36cd479b6b5-'));
+  return bytesToHex(ecb(PROTOCOL_KEY).encrypt(data)).toUpperCase();
+}
+
+export class NeteaseError extends Error {
+  constructor(code) {
+    super('NetEase request returned ' + code);
+    this.code = code;
+  }
+}
+
+async function post(path, body, session, acceptedCodes = [200], timeout = 7000) {
+  const timestamp = Date.now();
+  const header = {
+    os: 'pc', osver: 'Microsoft-Windows-10-Professional-build-19045-64bit',
+    appver: CLIENT_VERSION, versioncode: '140', channel: 'netease',
+    resolution: '1920x1080', mobilename: '', buildver: String(Math.floor(timestamp / 1000)),
+    requestId: `${timestamp}_${String(Math.floor(Math.random() * 1000)).padStart(4, '0')}`,
+    deviceId: session.deviceId, __csrf: '',
+    ...session.cookies,
+  };
+  const response = await fetch(API_ORIGIN + path.replace(/^\/api\//, '/eapi/'), {
+    method: 'POST', redirect: 'error',
+    headers: {
+      'Content-Type': 'application/x-www-form-urlencoded',
+      'User-Agent': USER_AGENT,
+      Referer: WEB_ORIGIN + '/',
+      Cookie: Object.entries(header).map(([name, value]) => name + '=' + encodeURIComponent(value)).join('; '),
+      'X-Fetch-Timeout-Ms': String(timeout),
+    },
+    body: 'params=' + encryptedPayload(path, { ...body, header, e_r: false }),
+  });
+  if (!response.ok) throw new NeteaseError(response.status);
+  const result = await response.json();
+  const code = Number(result?.code);
+  if (!acceptedCodes.includes(code)) throw new NeteaseError(code || 'invalid_response');
+  session.cookies = readSessionCookies(response.headers, session.cookies);
+  return result;
+}
+
+export function createDeviceId() {
+  return Array.from({ length: 52 }, () => Math.floor(Math.random() * 16).toString(16)).join('').toUpperCase();
+}
+
+export async function beginLogin(deviceId) {
+  const session = { deviceId, cookies: {} };
+  const result = await post('/api/login/qrcode/unikey', { type: 3 }, session);
+  if (typeof result.unikey !== 'string' || !/^[\w.-]{8,512}$/.test(result.unikey)) {
+    throw new NeteaseError('invalid_login_key');
+  }
+  return { session, key: result.unikey, url: WEB_ORIGIN + '/login?codekey=' + encodeURIComponent(result.unikey) };
+}
+
+export async function checkLogin(challenge) {
+  const result = await post('/api/login/qrcode/client/login', {
+    key: challenge.key, type: 3,
+  }, challenge.session, [800, 801, 802, 803]);
+  if (result.code === 803 && !challenge.session.cookies.MUSIC_U) {
+    throw new NeteaseError('missing_login_session');
+  }
+  return result.code;
+}
+
+function musicUrl(value) {
+  if (typeof value !== 'string') return '';
+  const https = value.replace(/^http:\/\//i, 'https://');
+  return /^https:\/\/(?:[a-z\d-]+\.)*(?:music\.126\.net|music\.163\.com)\/[a-z\d/?&_%=+.,~#:-]+$/i.test(https)
+    ? https : '';
+}
+
+export async function dailySongs(session) {
+  const data = await post('/api/v3/discovery/recommend/songs', {}, session, [200], 5000);
+  if (!Array.isArray(data.data?.dailySongs)) throw new NeteaseError('recommendation_unavailable');
+  return data.data.dailySongs.slice(0, 50).flatMap(item => {
+    if (!Number.isSafeInteger(item.id) || item.id <= 0 || typeof item.name !== 'string' || !item.name.trim()) return [];
+    return [{
+      id: item.id, title: item.name, artist: (item.ar || []).map(artist => artist.name).filter(Boolean).join(' & '),
+      album: item.al?.name || '', duration: Number(item.dt || 0) / 1000,
+      cover: musicUrl(item.al?.picUrl),
+    }];
+  });
+}
+
+export function verifiedAudio(rows, ids, now = Date.now()) {
+  const allowed = new Set(ids);
+  const result = new Map();
+  for (const row of rows) {
+    const url = musicUrl(row.url);
+    if (!allowed.has(row.id) || !url || row.code !== 200 || row.freeTrialInfo != null || row.freeTrialPrivilege?.cannotListenReason) continue;
+    const expires = Math.min(450, Number(row.expi || 450));
+    if (expires < 30) continue;
+    result.set(row.id, { url, until: now + expires * 1000 - 20000 });
+  }
+  return result;
+}
+
+export async function audioUrls(ids, session) {
+  if (!ids.length) return new Map();
+  const result = await post('/api/song/enhance/player/url/v1', {
+    ids: JSON.stringify(ids), level: 'standard', encodeType: 'mp3',
+  }, session, [200], 5000);
+  return verifiedAudio(Array.isArray(result.data) ? result.data : [], ids);
+}
