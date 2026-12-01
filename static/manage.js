@@ -176,8 +176,8 @@ function renderTracks() {
       + (source === 'netease' ? ' · 播完接私人漫游' : '');
   }
   if (list) {
-    emptyMessage.textContent = source === 'nas' ? 'NAS 歌单还在准备，请稍后重新加载。'
-      : list.authorized ? '还没有可播的网易云日推。请试试「更新网易云」。'
+    emptyMessage.textContent = source === 'nas' ? '本地日推还在准备，请稍后重新加载。'
+      : list.authorized ? '还没有可播的每日推荐。请试试「更新网易云」。'
       : '先扫码登录网易云，再读取个人日推。';
     retry.hidden = source !== 'nas';
   }
@@ -193,7 +193,7 @@ function render() {
   const online = data.netease;
   dateHeading.textContent = formatDay(data.day);
   cloudText.textContent = !online.authorized ? '网易云未登录'
-    : online.issue ? '网易云日推暂不可用'
+    : online.issue ? '每日推荐暂不可用'
     : online.songs.length && online.date === data.day ? '网易云已连接' : '网易云已登录';
   signal.dataset.state = online.issue ? 'issue' : online.authorized ? 'active' : '';
   voiceText.textContent = data.voiceConnected ? '说「小爱同学，放歌」播放每日推荐，开启一天精彩。'
@@ -572,10 +572,10 @@ async function refreshCloud(fromScan = false) {
     const state = await host.apiPost('/netease/refresh', {});
     await load();
     if (state.issue || !state.tracks) {
-      alertStatus('暂时没有取到可播的网易云日推，可以先播放 NAS 日推。', 'error');
+      alertStatus('暂时没有取到可播的每日推荐，可以先播放本地日推。', 'error');
       return;
     }
-    alertStatus(`网易云日推已更新，${state.tracks} 首可播。`);
+    alertStatus(`每日推荐已更新，${state.tracks} 首可播。`);
   }, () => '更新失败，请稍后重试。');
 }
 
@@ -625,7 +625,7 @@ function playRadio(songId) {
     : searchFailure(error, '私人漫游暂不可播放，请稍后重试。')).then(() => loadRadioTracks(true));
 }
 function playRecommended(selected, songId) {
-  const name = selected === 'nas' ? 'NAS 日推' : '网易云日推';
+  const name = selected === 'nas' ? '本地日推' : '每日推荐';
   void operation(`正在投放${name}…`, async () => {
     const result = await host.apiPost('/manage/play', { source: selected, songId });
     if (!result.accepted) throw new Error(result.error);
@@ -637,7 +637,7 @@ function playRecommended(selected, songId) {
     const messages = {
       speaker_missing: '没有找到已接管的智能音箱。请在 SongLoft 的智能音箱设置中确认设备。',
       speaker_ambiguous: '有多台已接管的音箱，请先在智能音箱设置中确认要使用的设备。',
-      netease_unavailable: '网易云日推暂不可播放。你可以更新推荐，或切换到 NAS 日推。',
+      netease_unavailable: '每日推荐暂不可播放。你可以更新推荐，或切换到本地日推。',
       playlist_track_changed: '歌单已更新，请刷新页面再选择歌曲。',
     };
     return Object.entries(messages).find(([key]) => error.message.includes(key))?.[1] || '投放失败，请查看智能音箱是否在线，再重试。';
