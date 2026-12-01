@@ -129,18 +129,35 @@ function trackRow(song, index, playOnSpeaker, catalogTrack = false) {
   const title = document.createElement('div');
   title.className = 'track-title';
   title.textContent = song.title || '未命名歌曲';
+  title.title = title.textContent;
   const artist = document.createElement('div');
   artist.className = 'track-artist';
   artist.textContent = song.artist || '未知艺术家';
-  text.append(title, artist);
+  artist.title = artist.textContent;
+  const durationText = formatTime(song.duration);
+  const compactMeta = document.createElement('div');
+  compactMeta.className = 'track-meta-compact';
+  if (song.album) {
+    const compactAlbum = document.createElement('span');
+    compactAlbum.className = 'track-album-compact';
+    compactAlbum.textContent = song.album;
+    compactAlbum.title = song.album;
+    compactMeta.append(compactAlbum);
+  }
+  const compactDuration = document.createElement('span');
+  compactDuration.className = 'track-duration-compact';
+  compactDuration.textContent = durationText;
+  compactMeta.append(compactDuration);
+  text.append(title, artist, compactMeta);
   identity.append(coverThumbnail(song.cover, 'track-cover'), text);
   songCell.append(identity);
   const album = row.insertCell();
   album.className = 'album-column';
   album.textContent = song.album || '—';
+  if (song.album) album.title = song.album;
   const duration = row.insertCell();
   duration.className = 'time-column';
-  duration.textContent = formatTime(song.duration);
+  duration.textContent = durationText;
   const control = row.insertCell();
   control.className = 'track-action';
   const actions = document.createElement('div');

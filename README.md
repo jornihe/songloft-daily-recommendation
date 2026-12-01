@@ -10,7 +10,9 @@
 
 「我的歌单」显示账号自建歌单和「我喜欢的音乐」的曲目。插件会在登录后自动把可完整播放的曲目按原顺序同步到 SongLoft 首页的「我的歌单」，之后每 30 分钟检查更新。播放时优先使用已同步的歌单。日推、我的歌单和私人漫游都可从指定歌曲开始播。使用兼容的智能音箱插件时，网易云日推顺序播完便续播私人漫游。私人漫游列出当前可播的一批曲目，播放期间自动获取下一批。音箱点播和漫游均可用智能音箱的红心加入 SongLoft 收藏。
 
-需要 SongLoft 2.13.13 或以上版本，以及启用语音监听的官方「智能音箱」插件。运行 `npm ci`、`npm test` 和 `npm run build`，在 SongLoft 插件管理中上传 `dist/daily-recommendation.jsplugin.zip`。
+需要 SongLoft 2.13.13 或以上版本。可在支持 GitHub 发现的客户端中打开「插件商店 → GitHub 发现」搜索本插件，也可从 [GitHub Releases](https://github.com/jornihe/songloft-daily-recommendation/releases/latest) 下载 `daily-recommendation.jsplugin.zip`，在 SongLoft 插件管理中上传。使用音箱语音功能还需要安装「智能音箱」插件并启用语音监听。
+
+从源码构建可运行 `npm ci`、`npm test` 和 `npm run build`，产物在 `dist/daily-recommendation.jsplugin.zip`。本项目是社区插件，与网易云音乐官方无隶属关系。
 
 在 SongLoft 插件管理中打开「网易云音乐」，可查看网易云与 NAS 歌单、更新网易云推荐、重新扫码登录，以及通过智能音箱播放所选歌单。有多台已接管音箱时，网页点播会优先使用智能音箱插件明确选中的设备。也可为插件开启「显示在导航栏」。插件页面及其管理接口使用 SongLoft 的登录状态。接口 `GET /api/v1/jsplugin/daily-recommendation/status` 提供生成和监听状态。
 
