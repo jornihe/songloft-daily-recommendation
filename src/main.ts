@@ -14,6 +14,9 @@ const LIST_KEY = 'daily-playlist';
 const HISTORY_KEY = 'local-play-history';
 const MIOT = '/api/v1/jsplugin/miot';
 const OWN_PLAYLISTS_KEY = 'netease-own-playlists-v1';
+const SEARCH_QUEUE_KEY = 'netease-search-queue-v1';
+const SEARCH_QUEUE_NAME = '网易云点播';
+const SEARCH_QUEUE_DESCRIPTION = '网易云音乐插件的音箱点播队列，每次点播更新。';
 
 type History = Record<string, { at: number; finished: number; skipped: number }>;
 type Edition = { day: string; ids: number[] };
@@ -39,6 +42,7 @@ let lastVoice: { timestamp: number; state: string; playlistId?: number; source?:
 let lastRefreshIssue = '';
 const newest = new Map<string, number>();
 const preparedPlaylists = new Map<number, Promise<{ id: number; songs: Map<number, number> }>>();
+let searchPlayback = Promise.resolve();
 let managedQueueSupport: { expires: number; value: boolean } | undefined;
 let playlistSync = { running: false, total: 0, synced: 0, failed: [] as string[], error: '' };
 const OWN_SYNC_KEY = 'netease-own-auto-sync-v1';
@@ -150,10 +154,10 @@ async function api(host: string, token: string, path: string, body: unknown, met
   return result;
 }
 
-function startSpeaker(host: string, token: string, target: Target, playlistId: number, songId?: number) {
+function startSpeaker(host: string, token: string, target: Target, playlistId: number, songId?: number, mode = 'order') {
   return api(host, token, MIOT + '/player/play', {
     account_id: target.account_id, device_id: target.device_id,
-    playlist_id: playlistId, start_position: 'first', play_mode: 'order', song_id: songId,
+    playlist_id: playlistId, start_position: 'first', play_mode: mode, song_id: songId,
   });
 }
 
@@ -206,6 +210,34 @@ async function saveAccountTracks(tracks: Awaited<ReturnType<typeof searchCloud>>
   const ordered = tracks.flatMap(track => ids.has(key(track.id)) ? [ids.get(key(track.id))!] : []);
   if (ordered.length !== tracks.length) throw new NeteaseError('songloft_import_incomplete');
   return ordered;
+}
+
+async function updateSearchQueue(songId: number) {
+  const savedId = await load<number>(SEARCH_QUEUE_KEY);
+  let queue = savedId ? await songloft.playlists.getById(savedId) : undefined;
+  if (queue?.description !== SEARCH_QUEUE_DESCRIPTION) {
+    queue = (await songloft.playlists.list()).find(item => item.description === SEARCH_QUEUE_DESCRIPTION)
+      ?? await songloft.playlists.create({
+        name: SEARCH_QUEUE_NAME, description: SEARCH_QUEUE_DESCRIPTION, type: 'normal',
+      });
+    await songloft.storage.set(SEARCH_QUEUE_KEY, queue.id);
+  }
+  const songs = await songloft.playlists.getSongs(queue.id, { limit: 2 });
+  if (songs.length !== 1 || songs[0].id !== songId) await replacePlaylist(queue.id, [songId]);
+  return queue.id;
+}
+
+function castSearchTrack(host: string, token: string, target: Target, track: Awaited<ReturnType<typeof searchCloud>>[number]) {
+  const operation = searchPlayback.then(async () => {
+    const [songId] = await saveAccountTracks([track]);
+    const queueId = await updateSearchQueue(songId);
+    const result = await startSpeaker(host, token, target, queueId, songId, 'singlePlay');
+    const currentSong = result.data?.current_song;
+    if (currentSong?.id !== songId) throw new NeteaseError('speaker_track_mismatch');
+    return currentSong;
+  });
+  searchPlayback = operation.then(() => {}, () => {});
+  return operation;
 }
 
 async function prepareRadioTrack(requestedId?: number) {
@@ -663,10 +695,9 @@ globalThis.onHTTPRequest = async request => {
       if (target !== 'browser' && (typeof input.track?.title !== 'string' || !input.track.title.trim())) {
         return reply({ error: 'missing_track_metadata' }, 400);
       }
-      const [url, speaker, managed] = await Promise.all([
+      const [url, speaker] = await Promise.all([
         resolveSearchUrl(id),
         target === 'speaker' ? resolveSpeaker() : undefined,
-        target === 'speaker' ? supportsNetEaseQueue() : false,
       ]);
       if (!url) return reply({ error: 'full_stream_unavailable' }, 404);
       if (target === 'browser') return reply({ url });
@@ -679,19 +710,7 @@ globalThis.onHTTPRequest = async request => {
         const [songId] = await saveAccountTracks([track]);
         return reply({ songId });
       }
-      return await playOnSpeaker(async ({ host, token, target }) => {
-        if (!managed) {
-          await api(host, token, MIOT + '/mina/play-url', { ...target, url });
-          return undefined;
-        }
-        const [songId] = await saveAccountTracks([track]);
-        const result = await songloft.comm.call('miot', 'play-netease-track', {
-          account_id: target.account_id, device_id: target.device_id, url,
-          songId, title: track.title, artist: track.artist, album: track.album, cover: track.cover, duration: track.duration,
-        }, 16000);
-        if (result?.success !== true || !result.data?.ok) throw new Error('speaker_play_failed');
-        return result.data.currentSong;
-      }, speaker!);
+      return await playOnSpeaker(({ host, token, target }) => castSearchTrack(host, token, target, track), speaker!);
     }
     if (request.path === '/api/music/url' && request.method === 'POST') {
       const raw = request.body;

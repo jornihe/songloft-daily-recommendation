@@ -242,7 +242,7 @@ async function playSearchResult(song, target, button) {
     }
     if (target === 'speaker' && result.accepted) {
       searchAudio.pause();
-      showSearchStatus('已发送到' + (result.speaker || '小米音箱') + '。');
+      showSearchStatus((result.speaker || '小米音箱') + '正在播放《' + result.currentSong.title + '》。');
       return;
     }
     if (!result.url) throw new Error(result.error);

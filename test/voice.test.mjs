@@ -12,10 +12,10 @@ test('live default voice commands prefer the authorized daily songs and fall bac
   }));
   const list = { id: 32, name: '每日推荐' };
   const online = { id: 33, name: '网易云每日推荐' };
+  const searchQueueId = 34;
   const owned = new Map();
   const items = new Map();
   let failOnline = false;
-  let cast;
   let socket;
   let audioRequests = 0;
   globalThis.songloft = {
@@ -26,8 +26,8 @@ test('live default voice commands prefer the authorized daily songs and fall bac
     },
     playlists: {
       list: () => [...owned.values()],
-      create: ({ name }) => {
-        const created = name === list.name ? list : online;
+      create: ({ name, description }) => {
+        const created = name === list.name ? list : name === online.name ? online : { id: searchQueueId, name, description };
         owned.set(created.id, created);
         return created;
       },
@@ -47,9 +47,7 @@ test('live default voice commands prefer the authorized daily songs and fall bac
       if (action === 'play-netease-radio') {
         return { success: true, data: { ok: true, currentSong: { id: body.songId, title: body.title } } };
       }
-      assert.equal(action, 'play-netease-track');
-      cast = body;
-      return { success: true, data: { ok: true, currentSong: { title: body.title, artist: body.artist } } };
+      throw new Error('Unexpected speaker message: ' + action);
     } },
     events: { onPlayEvent: () => {} },
     log: { info() {}, warn() {} },
@@ -99,6 +97,11 @@ test('live default voice commands prefer the authorized daily songs and fall bac
     }
     const command = JSON.parse(options.body);
     calls.push({ url, ...command });
+    if (command.playlist_id === searchQueueId) {
+      assert.ok(url.endsWith('/player/play'));
+      assert.deepEqual(items.get(searchQueueId), [{ id: command.song_id }]);
+      return Response.json({ success: true, data: { current_song: { id: command.song_id, title: '网络点播', artist: '歌手' } } });
+    }
     if (failOnline && command.playlist_id === 33) return Response.json({ success: false });
     return Response.json({ success: true });
   };
@@ -167,15 +170,18 @@ test('live default voice commands prefer the authorized daily songs and fall bac
     assert.equal(calls.at(-1).device_id, 'speaker');
     assert.equal(calls.at(-1).playlist_id, 32);
     assert.equal((await playTrack(9002, 'speaker')).statusCode, 404);
-    assert.equal(cast, undefined);
+    assert.equal(owned.has(searchQueueId), false);
     assert.deepEqual(JSON.parse((await playTrack(9001, 'speaker')).body), {
-      accepted: true, speaker: 'Xiaomi 智能音箱 Pro', currentSong: track,
+      accepted: true, speaker: 'Xiaomi 智能音箱 Pro', currentSong: { ...track, id: 700 },
     });
-    assert.deepEqual(cast, {
-      account_id: 'account', device_id: 'speaker', url: 'https://m1.music.126.net/full.mp3', songId: 700, ...track,
-      album: '', cover: '', duration: 0,
+    assert.deepEqual(calls.at(-1), {
+      account_id: 'account', device_id: 'speaker', url: 'http://songloft.local/api/v1/jsplugin/miot/player/play',
+      playlist_id: searchQueueId, song_id: 700, start_position: 'first', play_mode: 'singlePlay',
     });
-    assert.deepEqual(JSON.parse((await playTrack(9001, 'player')).body), { songId: cast.songId });
+    const savedQueue = owned.get(searchQueueId);
+    assert.equal((await playTrack(9001, 'speaker')).statusCode, 200);
+    assert.equal(owned.get(searchQueueId), savedQueue);
+    assert.deepEqual(JSON.parse((await playTrack(9001, 'player')).body), { songId: 700 });
     const warmedRequests = audioRequests;
     const browserTrack = await playTrack(9001, 'browser');
     assert.equal(JSON.parse(browserTrack.body).url, 'https://m1.music.126.net/full.mp3');
