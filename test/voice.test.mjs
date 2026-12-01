@@ -18,6 +18,8 @@ test('live default voice commands prefer the authorized daily songs and fall bac
   let failOnline = false;
   let socket;
   let audioRequests = 0;
+  let secondSpeakerManaged = false;
+  let selectedSpeaker = 'speaker';
   globalThis.songloft = {
     storage: { get: key => storage.get(key), set: (key, value) => storage.set(key, value) },
     songs: {
@@ -90,9 +92,9 @@ test('live default voice commands prefer the authorized daily songs and fall bac
     }
     if (url.endsWith('/mina/devices')) {
       assert.equal(options.method, 'GET');
-      return Response.json({ success: true, data: [{ account_id: 'account', devices: [
+      return Response.json({ success: true, data: [{ account_id: 'account', last_selected_device_id: selectedSpeaker, devices: [
         { deviceID: 'speaker', managed: true, name: 'Xiaomi 智能音箱 Pro' },
-        { deviceID: 'inactive', managed: false, name: '旧音箱' },
+        { deviceID: 'inactive', managed: secondSpeakerManaged, name: '旧音箱' },
       ] }] });
     }
     const command = JSON.parse(options.body);
@@ -179,8 +181,21 @@ test('live default voice commands prefer the authorized daily songs and fall bac
       playlist_id: searchQueueId, song_id: 700, start_position: 'first', play_mode: 'singlePlay',
     });
     const savedQueue = owned.get(searchQueueId);
+    secondSpeakerManaged = true;
     assert.equal((await playTrack(9001, 'speaker')).statusCode, 200);
+    assert.equal(calls.at(-1).device_id, 'speaker');
     assert.equal(owned.get(searchQueueId), savedQueue);
+    failOnline = false;
+    assert.equal((await manual(JSON.stringify({ source: 'netease', songId: 700 }))).statusCode, 200);
+    assert.equal(calls.at(-1).device_id, 'speaker');
+    assert.equal(calls.at(-1).playlist_id, 33);
+    const lastCast = calls.at(-1);
+    selectedSpeaker = '';
+    const ambiguous = await playTrack(9001, 'speaker');
+    assert.equal(ambiguous.statusCode, 409);
+    assert.equal(JSON.parse(ambiguous.body).error, 'speaker_ambiguous');
+    assert.equal(calls.at(-1), lastCast);
+    selectedSpeaker = 'speaker';
     assert.deepEqual(JSON.parse((await playTrack(9001, 'player')).body), { songId: 700 });
     const warmedRequests = audioRequests;
     const browserTrack = await playTrack(9001, 'browser');

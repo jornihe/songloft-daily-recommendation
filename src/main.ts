@@ -23,7 +23,11 @@ type Edition = { day: string; ids: number[] };
 type PlaylistState = { playlistId: number; editions: Edition[] };
 type Utterance = { query: string; timestamp: number; account_id: string; device_id: string };
 type Source = 'netease' | 'nas';
-type Account = { account_id: string; devices: { deviceID: string; name?: string; managed: boolean }[] };
+type Account = {
+  account_id: string;
+  last_selected_device_id?: string;
+  devices: { deviceID: string; name?: string; managed: boolean }[];
+};
 type Target = Pick<Utterance, 'account_id' | 'device_id'>;
 
 let history: History = {};
@@ -342,8 +346,12 @@ async function resolveSpeaker() {
   const { host, token } = await hostSession();
   const response = await api(host, token, MIOT + '/mina/devices', undefined, 'GET');
   const groups: Account[] = response.data;
-  const targets = groups.flatMap(group => group.devices.filter(device => device.managed && device.deviceID)
-    .map(device => ({ account_id: group.account_id, device_id: device.deviceID, name: device.name })));
+  const candidates = groups.flatMap(group => group.devices.filter(device => device.managed && device.deviceID)
+    .map(device => ({ group, device })));
+  const selected = candidates.filter(({ group, device }) => device.deviceID === group.last_selected_device_id);
+  const targets = (selected.length === 1 ? selected : candidates).map(({ group, device }) => ({
+    account_id: group.account_id, device_id: device.deviceID, name: device.name,
+  }));
   return { host, token, targets };
 }
 
