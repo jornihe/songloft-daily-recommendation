@@ -1,7 +1,7 @@
 {
   "$schema": "https://raw.githubusercontent.com/songloft-org/plugin-toolchain/main/schemas/plugin.schema.json",
   "name": "网易云音乐",
-  "version": "1.6.3",
+  "version": "1.6.4",
   "description": "登录网易云后可搜歌、播放个人歌单及每日推荐。日推播完自动接私人漫游。",
   "author": "jornihe",
   "license": "Apache-2.0",
