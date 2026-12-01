@@ -11,6 +11,7 @@
   --daily-action: #ffab97;
   --daily-action-text: #261712;
   --section-padding: clamp(12px, 2.4vw, 17px);
+  --section-action-width: clamp(108px, 20vw, 120px);
 }
 
 :root[data-daily-theme="light"] {
@@ -75,6 +76,7 @@ h1 { margin-top: 2px; font-size: clamp(29px, 4vw, 43px); line-height: 1.12; lett
 .signal[data-state="issue"] { background: var(--daily-accent); }
 .connection-details p + p { margin-top: 4px; color: var(--daily-muted); font-size: 13px; }
 .actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.connection > .actions { justify-content: flex-end; margin-inline-start: auto; }
 
 .action {
   box-sizing: border-box;
@@ -92,6 +94,7 @@ h1 { margin-top: 2px; font-size: clamp(29px, 4vw, 43px); line-height: 1.12; lett
   white-space: nowrap;
 }
 .action:not(:disabled):hover { border-color: var(--daily-muted); }
+.section-action { inline-size: var(--section-action-width); }
 .login-link { color: var(--daily-blue); text-decoration: none; }
 .play { background: var(--daily-action); border-color: var(--daily-action); color: var(--daily-action-text); }
 .play:not(:disabled):hover { filter: brightness(.94); border-color: var(--daily-action); }
@@ -180,6 +183,7 @@ h1 { margin-top: 2px; font-size: clamp(29px, 4vw, 43px); line-height: 1.12; lett
 .search-meta { font-size: 13px; color: var(--daily-muted); }
 
 .library-toolbar { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; align-items: center; margin-bottom: 13px; }
+.library-toolbar > .section-action { margin-inline-start: auto; }
 .sources { display: flex; gap: 3px; max-width: 100%; padding: 3px; border: 1px solid var(--daily-border); border-radius: 11px; }
 .source { display: inline-flex; align-items: center; gap: 6px; min-height: 42px; padding: 7px 12px; white-space: nowrap; border: 0; border-radius: 7px; background: transparent; color: var(--daily-muted); }
 .source[aria-selected="true"] { background: var(--daily-panel); color: var(--daily-accent); font-weight: 700; }
