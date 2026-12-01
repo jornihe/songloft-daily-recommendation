@@ -197,7 +197,7 @@ function renderSearchResults(songs) {
 
     const actions = document.createElement('div');
     actions.className = 'actions';
-    for (const [target, label] of [['browser', '网页播放'], ['speaker', '音箱']]) {
+    for (const [target, label] of [['browser', '网页播放'], ['speaker', '音箱播放']]) {
       const button = document.createElement('button');
       button.type = 'button';
       button.className = 'action';
