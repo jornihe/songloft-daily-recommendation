@@ -194,7 +194,7 @@ function render() {
   dateHeading.textContent = formatDay(data.day);
   cloudText.textContent = !online.authorized ? '网易云未登录'
     : online.issue ? '网易云日推暂不可用'
-    : online.songs.length && online.date === data.day ? '网易云已连接 · 日推已就绪' : '网易云已登录';
+    : online.songs.length && online.date === data.day ? '网易云已连接' : '网易云已登录';
   signal.dataset.state = online.issue ? 'issue' : online.authorized ? 'active' : '';
   voiceText.textContent = data.voiceConnected ? '说「小爱同学，放歌」优先播网易云，连不上就播 NAS。'
     : '语音监听暂未连接。歌单就绪后，可从这里直接投放到音箱。';
