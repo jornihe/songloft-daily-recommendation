@@ -130,7 +130,7 @@ export async function searchSongs(keyword, session) {
   return trackList(data.result.songs || [], 24);
 }
 
-export async function ownPlaylists(session) {
+export async function accountPlaylists(session) {
   const account = await post('/api/nuser/account/get', {}, session);
   const uid = Number(account.profile?.userId || account.account?.id);
   if (!Number.isSafeInteger(uid) || uid <= 0) throw new NeteaseError('login_required');
@@ -142,9 +142,16 @@ export async function ownPlaylists(session) {
     if (!Array.isArray(page.playlist)) throw new NeteaseError('playlists_unavailable');
     const total = seen.size;
     for (const list of page.playlist) {
+      if (!Number.isSafeInteger(list.id) || list.id <= 0 || !list.name || seen.has(list.id)) continue;
       seen.add(list.id);
-      if (Number(list.creator?.userId ?? list.userId) !== uid || !Number.isSafeInteger(list.id) || !list.name) continue;
-      lists.set(list.id, { id: list.id, name: list.name, count: Number(list.trackCount || 0), cover: musicUrl(list.coverImgUrl) });
+      const owner = Number(list.creator?.userId ?? list.userId);
+      const owned = owner === uid;
+      if (!owned && list.subscribed === false) continue;
+      if (!owned && !owner && list.subscribed !== true) continue;
+      lists.set(list.id, {
+        id: list.id, name: list.name, count: Number(list.trackCount || 0),
+        cover: musicUrl(list.coverImgUrl), kind: owned ? 'own' : 'favorites',
+      });
     }
     if (!page.more || !page.playlist.length || seen.size === total) return [...lists.values()];
     offset += page.playlist.length;

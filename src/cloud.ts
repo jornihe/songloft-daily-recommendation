@@ -1,5 +1,5 @@
 import { audioUrls, beginLogin, checkLogin, createDeviceId, dailySongs, NeteaseError,
-  ownPlaylists, personalRadio, playlistTracks, searchSongs } from './netease.mjs';
+  accountPlaylists, personalRadio, playlistTracks, searchSongs } from './netease.mjs';
 import { recommendationDay } from './selection.mjs';
 import { voiceSongMatches } from './voice-search.mjs';
 
@@ -29,9 +29,9 @@ let backgroundAt = 0;
 let selectedAt = 0;
 let generation = 0;
 let issue = '';
-let ownLists: { at: number; data: Awaited<ReturnType<typeof ownPlaylists>> } | undefined;
+let ownLists: { at: number; data: Awaited<ReturnType<typeof accountPlaylists>> } | undefined;
 type OwnTracks = Awaited<ReturnType<typeof playlistTracks>>;
-let firstPlaylist: { id: number; count: number; at: number; tracks: Promise<OwnTracks> } | undefined;
+const firstPlaylists = new Map<string, { id: number; count: number; at: number; tracks: Promise<OwnTracks> }>();
 type RadioSong = Awaited<ReturnType<typeof personalRadio>>[number];
 let radioQueue: { song: RadioSong; stream: Stream }[] = [];
 let radioRecent: number[] = [];
@@ -97,7 +97,7 @@ export async function pollCloudLogin() {
       streamCache.clear();
       streamRequests.clear();
       ownLists = undefined;
-      firstPlaylist = undefined;
+      firstPlaylists.clear();
       radioQueue = [];
       radioRecent = [];
       radioLoad = undefined;
@@ -235,7 +235,7 @@ export async function searchCloud(keyword: string) {
 export async function listCloudPlaylists(force = false) {
   const active = requireSession();
   if (!force && ownLists && Date.now() - ownLists.at < RECHECK) return ownLists.data;
-  const data = await ownPlaylists(active);
+  const data = await accountPlaylists(active);
   if (session !== active) throw new NeteaseError('login_required');
   ownLists = { at: Date.now(), data };
   return data;
@@ -247,17 +247,18 @@ export async function loadCloudPlaylist(id: number, cacheFirst = false) {
   const list = lists.find(candidate => candidate.id === id);
   if (session !== active) throw new NeteaseError('login_required');
   if (!list) return undefined;
-  const useCache = cacheFirst && lists[0]?.id === id;
+  const useCache = cacheFirst && lists.find(candidate => candidate.kind === list.kind)?.id === id;
+  const firstPlaylist = firstPlaylists.get(list.kind);
   let songs: OwnTracks;
   if (useCache && firstPlaylist?.id === id && firstPlaylist.count === list.count && Date.now() - firstPlaylist.at < RECHECK) {
     songs = await firstPlaylist.tracks;
   } else {
     const tracks = playlistTracks(id, active);
-    if (useCache) firstPlaylist = { id, count: list.count, at: Date.now(), tracks };
+    if (useCache) firstPlaylists.set(list.kind, { id, count: list.count, at: Date.now(), tracks });
     try {
       songs = await tracks;
     } catch (error) {
-      if (firstPlaylist?.tracks === tracks) firstPlaylist = undefined;
+      if (firstPlaylists.get(list.kind)?.tracks === tracks) firstPlaylists.delete(list.kind);
       throw error;
     }
   }

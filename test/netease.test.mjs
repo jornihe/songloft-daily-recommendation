@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { audioUrls, ownPlaylists, personalRadio, playlistTracks, readSessionCookies, searchSongs, verifiedAudio } from '../src/netease.mjs';
+import { audioUrls, accountPlaylists, personalRadio, playlistTracks, readSessionCookies, searchSongs, verifiedAudio } from '../src/netease.mjs';
 import { voiceSongMatches } from '../src/voice-search.mjs';
 
 test('save only the recognized session cookies and respect revocation', () => {
@@ -79,12 +79,14 @@ test('voice search rejects unrelated covers and ranks exact songs before concert
   assert.deepEqual(ids('你的温柔', { title: '你的温柔', artist: '蔡琴' }), []);
 });
 
-test('account playlists exclude subscribed lists and preserve playlist track order', async t => {
+test('account playlists distinguish created lists from subscriptions and preserve playlist track order', async t => {
   t.mock.method(globalThis, 'fetch', async url => {
     if (url.endsWith('/nuser/account/get')) return Response.json({ code: 200, profile: { userId: 42 } });
     if (url.endsWith('/user/playlist')) return Response.json({ code: 200, playlist: [
       { id: 15, name: '我喜欢的音乐', trackCount: 2, creator: { userId: 42 } },
-      { id: 16, name: '订阅歌单', trackCount: 10, creator: { userId: 9 } },
+      { id: 16, name: '订阅歌单', trackCount: 10, creator: { userId: 9 }, subscribed: true },
+      { id: 17, name: '旧版订阅歌单', trackCount: 12, userId: 21 },
+      { id: 18, name: '未订阅歌单', trackCount: 4, userId: 21, subscribed: false },
     ] });
     if (url.endsWith('/playlist/detail')) return Response.json({ code: 200, playlist: {
       trackIds: [{ id: 2 }, { id: 1 }], tracks: [{ id: 1, name: '后一首' }],
@@ -96,7 +98,7 @@ test('account playlists exclude subscribed lists and preserve playlist track ord
     throw new Error(url);
   });
   const session = { deviceId: 'test', cookies: { MUSIC_U: 'authorized' } };
-  assert.deepEqual((await ownPlaylists(session)).map(list => list.id), [15]);
+  assert.deepEqual((await accountPlaylists(session)).map(list => [list.id, list.kind]), [[15, 'own'], [16, 'favorites'], [17, 'favorites']]);
   assert.deepEqual((await playlistTracks(15, session)).map(song => song.id), [2, 1]);
   const tracks = await personalRadio(session);
   assert.deepEqual(tracks.map(song => [song.title, song.artist, song.duration]), [['漫游', '音乐人', 180]]);

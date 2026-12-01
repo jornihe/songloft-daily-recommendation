@@ -57,7 +57,13 @@ let trackRequest = 0;
 let selectedTracks = [];
 let visibleTracks = 0;
 let displayedPlaylistId = 0;
-let firstPlaylistCache;
+let availablePlaylists = [];
+let playlistLoadError = '';
+let playlistSession = 0;
+const selectedPlaylists = new Map();
+const firstPlaylistCaches = new Map();
+
+const isPlaylistSource = () => source === 'own' || source === 'favorites';
 let radioLoadedAt = 0;
 let radioRequest = 0;
 const playlistFreshness = 4 * 60 * 1000;
@@ -176,8 +182,8 @@ function trackRow(song, index, playOnSpeaker, catalogTrack = false) {
 }
 
 function renderTracks() {
-  panel.hidden = source === 'own' || source === 'radio';
-  ownPanel.hidden = source !== 'own';
+  panel.hidden = isPlaylistSource() || source === 'radio';
+  ownPanel.hidden = !isPlaylistSource();
   radioPanel.hidden = source !== 'radio';
   if (panel.hidden) {
     updateButtons();
@@ -224,7 +230,7 @@ function render() {
 function updateButtons() {
   loginButton.disabled = !data || busy;
   refreshButton.disabled = !data?.netease.authorized || busy;
-  playButton.disabled = busy || (source === 'own'
+  playButton.disabled = busy || (isPlaylistSource()
     ? playlistsSelect.disabled || loadingPlaylists || playingPlaylist
     : source === 'radio' ? !data?.netease.authorized || loadingRadio
       : !data?.[source]?.songs.length || (source === 'netease' && !data.netease.authorized));
@@ -402,32 +408,47 @@ function showPlaylistStatus(message, error = false) {
   playlistFeedback.dataset.state = error ? 'error' : '';
 }
 
+function renderPlaylistSelect() {
+  if (!isPlaylistSource()) return;
+  const lists = availablePlaylists.filter(list => (list.kind ?? 'own') === source);
+  const selected = selectedPlaylists.get(source);
+  playlistsSelect.setAttribute('aria-label', source === 'own' ? '我的网易云歌单' : '收藏的网易云歌单');
+  playlistsSelect.replaceChildren(...lists.map(list => new Option(list.name + ' · ' + list.count + ' 首', list.id)));
+  playlistsSelect.disabled = !lists.length;
+  if (lists.some(list => String(list.id) === selected)) playlistsSelect.value = selected;
+  if (!lists.length) {
+    const empty = source === 'own' ? '你的账号没有自建歌单' : '暂无收藏的歌单';
+    const message = !data?.netease.authorized ? '扫码登录后显示歌单'
+      : loadingPlaylists ? '正在读取歌单…' : playlistLoadError ? '无法读取歌单' : empty;
+    playlistsSelect.append(new Option(message, ''));
+  }
+  showPlaylistStatus(playlistLoadError, Boolean(playlistLoadError));
+  updateButtons();
+  void loadPlaylistTracks();
+}
+
 async function loadPlaylists() {
   if (loadingPlaylists) return;
-  const selected = playlistsSelect.value;
+  const session = playlistSession;
   loadingPlaylists = true;
   updateButtons();
   try {
     const { playlists } = data?.netease.authorized ? await host.apiGet('/netease/playlists') : { playlists: [] };
-    playlistsSelect.replaceChildren();
-    if (!playlists.length) {
-      const message = data?.netease.authorized ? '你的账号没有自建歌单' : '扫码登录后显示歌单';
-      playlistsSelect.append(new Option(message, ''));
-      playlistsSelect.disabled = true;
-      return;
+    if (session !== playlistSession) return;
+    availablePlaylists = playlists;
+    playlistLoadError = '';
+    if (!isPlaylistSource()) {
+      const first = playlists.find(list => (list.kind ?? 'own') === 'own');
+      if (first) void playlistDetails(first.id, 'own').catch(() => {});
     }
-    for (const list of playlists) playlistsSelect.append(new Option(list.name + ' · ' + list.count + ' 首', list.id));
-    if (playlists.some(list => String(list.id) === selected)) playlistsSelect.value = selected;
-    playlistsSelect.disabled = false;
-    showPlaylistStatus('');
-    if (source !== 'own') void playlistDetails(playlists[0].id).catch(() => {});
   } catch (error) {
-    playlistsSelect.disabled = true;
-    showPlaylistStatus(searchFailure(error, '暂时无法读取歌单，请重新打开插件。'), true);
+    if (session === playlistSession) playlistLoadError = searchFailure(error, '暂时无法读取歌单，请稍后重试。');
   } finally {
-    loadingPlaylists = false;
-    updateButtons();
-    if (source === 'own') void loadPlaylistTracks();
+    if (session === playlistSession) {
+      loadingPlaylists = false;
+      updateButtons();
+      renderPlaylistSelect();
+    }
   }
 }
 
@@ -445,18 +466,20 @@ function renderPlaylistTracks() {
   playlistTracksInfo.textContent = selectedTracks.length ? selectedTracks.length + ' 首歌曲' : '这个歌单没有歌曲。';
 }
 
-function playlistDetails(id) {
+function playlistDetails(id, kind = source) {
   const fetchDetails = () => host.apiGet('/netease/playlists/detail?id=' + id).then(detail => {
     if (!Array.isArray(detail.songs)) throw new Error('playlist_unavailable');
     return detail;
   });
-  if (id !== Number(playlistsSelect.options[0]?.value)) return fetchDetails();
-  if (firstPlaylistCache?.id === id && Date.now() - firstPlaylistCache.at < playlistFreshness) {
-    return firstPlaylistCache.details;
+  const first = availablePlaylists.find(list => (list.kind ?? 'own') === kind);
+  if (id !== first?.id) return fetchDetails();
+  const previous = firstPlaylistCaches.get(kind);
+  if (previous?.id === id && previous.count === first.count && Date.now() - previous.at < playlistFreshness) {
+    return previous.details;
   }
-  const cache = { id, at: Date.now(), details: fetchDetails() };
-  firstPlaylistCache = cache;
-  void cache.details.catch(() => { if (firstPlaylistCache === cache) firstPlaylistCache = undefined; });
+  const cache = { id, count: first.count, at: Date.now(), details: fetchDetails() };
+  firstPlaylistCaches.set(kind, cache);
+  void cache.details.catch(() => { if (firstPlaylistCaches.get(kind) === cache) firstPlaylistCaches.delete(kind); });
   return cache.details;
 }
 
@@ -488,7 +511,10 @@ async function loadPlaylistTracks() {
   }
 }
 
-playlistsSelect.addEventListener('change', loadPlaylistTracks);
+playlistsSelect.addEventListener('change', () => {
+  selectedPlaylists.set(source, playlistsSelect.value);
+  void loadPlaylistTracks();
+});
 moreTracksButton.addEventListener('click', renderPlaylistTracks);
 
 async function playOwnPlaylist(songId) {
@@ -525,7 +551,10 @@ function selectTab(tab) {
   if (source === 'netease' || source === 'nas') panel.setAttribute('aria-labelledby', tab.id);
   alertStatus();
   renderTracks();
-  if (source === 'own') void loadPlaylistTracks();
+  if (isPlaylistSource()) {
+    ownPanel.setAttribute('aria-labelledby', tab.id);
+    renderPlaylistSelect();
+  }
   if (source === 'radio') void loadRadioTracks();
 }
 
@@ -577,7 +606,11 @@ async function refreshCloud(fromScan = false) {
     if (fromScan) {
       ++trackRequest;
       ++radioRequest;
-      firstPlaylistCache = undefined;
+      ++playlistSession;
+      loadingPlaylists = false;
+      availablePlaylists = [];
+      selectedPlaylists.clear();
+      firstPlaylistCaches.clear();
       displayedPlaylistId = 0;
       radioLoadedAt = 0;
       loadingRadio = false;
@@ -661,7 +694,7 @@ function playRecommended(selected, songId) {
   });
 }
 playButton.addEventListener('click', () => {
-  if (source === 'own') return playOwnPlaylist();
+  if (isPlaylistSource()) return playOwnPlaylist();
   if (source === 'radio') return playRadio();
   return playRecommended(source);
 });

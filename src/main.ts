@@ -52,8 +52,10 @@ const newest = new Map<string, number>();
 const preparedPlaylists = new Map<number, Promise<{ id: number; songs: Map<number, number> }>>();
 let queuePlayback = Promise.resolve();
 let managedQueueSupport: { expires: number; value: boolean } | undefined;
-let playlistSync = { running: false, total: 0, synced: 0, failed: [] as string[], error: '' };
-const OWN_SYNC_KEY = 'netease-own-auto-sync-v1';
+type PlaylistSyncStatus = { running: boolean; total: number; synced: number; failed: string[]; reasons: Record<string, number>; error: string };
+const emptyPlaylistSync = (): PlaylistSyncStatus => ({ running: false, total: 0, synced: 0, failed: [], reasons: {}, error: '' });
+let playlistSync = emptyPlaylistSync();
+const OWN_SYNC_KEY = 'netease-account-auto-sync-v3';
 const OWN_SYNC_INTERVAL = 30 * 60 * 1000;
 const OWN_SYNC_RETRY = 5 * 60 * 1000;
 let lastPlaylistSync = 0;
@@ -265,8 +267,10 @@ async function getSavedOwnPlaylist(id: number) {
 async function saveOwnPlaylist(id: number) {
   const cloud = await loadCloudPlaylist(id);
   if (!cloud) throw new NeteaseError('playlist_not_found');
-  const tracks = await filterPlayableTracks(cloud.songs);
-  if (!tracks.length) throw new NeteaseError('playlist_no_playable_tracks');
+  // Subscribed playlists mirror cloud metadata. Entitlement and audio quality are
+  // checked at playback, so refreshing many subscriptions need not probe every song.
+  const tracks = cloud.list.kind === 'favorites' ? cloud.songs : await filterPlayableTracks(cloud.songs);
+  if (!tracks.length && cloud.list.kind !== 'favorites') throw new NeteaseError('playlist_no_playable_tracks');
   const ordered = await saveAccountTracks(tracks);
   const saved = await getSavedOwnPlaylist(id);
   const description = '网易云音乐歌单 ID ' + id;
@@ -298,7 +302,29 @@ function prepareOwnPlaylist(id: number) {
 }
 
 async function ownPlayback(id: number, songId?: number) {
-  if (!(await listCloudPlaylists()).some(list => list.id === id)) throw new NeteaseError('playlist_not_found');
+  const playlist = (await listCloudPlaylists()).find(list => list.id === id);
+  if (!playlist) throw new NeteaseError('playlist_not_found');
+  if (playlist.kind === 'favorites') {
+    const saved = await getSavedOwnPlaylist(id);
+    const first = await loadCloudPlaylist(id, true);
+    const tracks = first?.songs ?? [];
+    const candidates = songId === undefined ? tracks : tracks.filter(track => track.id === songId);
+    for (let offset = 0; offset < candidates.length; offset += 20) {
+      const batch = candidates.slice(offset, offset + 20);
+      const playable = (await filterPlayableTracks(batch))[0];
+      if (!playable) continue;
+      const key = 'netease-own:' + playable.id;
+      if (saved) {
+        const song = (await songloft.playlists.getSongs(saved.id, { limit: saved.song_count }))
+          .find(track => track.dedup_key === key);
+        if (song) return { playlistId: saved.id, start: song.id };
+      }
+      const prepared = await prepareOwnPlaylist(id);
+      const start = prepared.songs.get(playable.id);
+      if (start) return { playlistId: prepared.id, start };
+    }
+    throw new NeteaseError(songId === undefined ? 'playlist_no_playable_tracks' : 'playlist_track_unavailable');
+  }
   const saved = await getSavedOwnPlaylist(id);
   if (saved?.song_count) {
     const songs = await songloft.playlists.getSongs(saved.id, {
@@ -321,7 +347,7 @@ function syncAccountPlaylists(force = false) {
   if (!force && (now - lastPlaylistSync < OWN_SYNC_INTERVAL || now - lastPlaylistSyncAttempt < OWN_SYNC_RETRY)) return;
   lastPlaylistSyncAttempt = now;
   const currentGeneration = playlistSyncGeneration;
-  playlistSync = { running: true, total: 0, synced: 0, failed: [], error: '' };
+  playlistSync = { ...emptyPlaylistSync(), running: true };
   void (async () => {
     try {
       const playlists = await listCloudPlaylists(true);
@@ -331,8 +357,10 @@ function syncAccountPlaylists(force = false) {
         try {
           await prepareOwnPlaylist(playlist.id);
           playlistSync.synced++;
-        } catch {
+        } catch (error) {
           playlistSync.failed.push(playlist.name);
+          const reason = error instanceof NeteaseError ? String(error.code) : 'songloft_sync_failed';
+          playlistSync.reasons[reason] = (playlistSync.reasons[reason] || 0) + 1;
         }
       }
       if (initialized && currentGeneration === playlistSyncGeneration && !playlistSync.failed.length) {
