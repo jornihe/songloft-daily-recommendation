@@ -333,21 +333,40 @@ export async function nextRadioSong(songId?: number) {
   return undefined;
 }
 
-export async function resolveSearchStream(id: number) {
+export async function resolveSearchStreams(ids: number[]) {
   const active = requireSession();
-  const cached = streamCache.get(id);
-  if (cached && Date.now() < cached.until) return cached;
-  let pending = streamRequests.get(id);
-  if (!pending) {
-    const request = audioUrls([id], active).then(streams => {
+  const uniqueIds = [...new Set(ids)];
+  const resolved = new Map<number, Stream>();
+  const missing = uniqueIds.filter(id => {
+    const cached = streamCache.get(id);
+    if (cached && Date.now() < cached.until) {
+      resolved.set(id, cached);
+      return false;
+    }
+    return !streamRequests.has(id);
+  });
+  if (missing.length) {
+    const batch = audioUrls(missing, active).then(streams => {
       if (session !== active || !active.cookies.MUSIC_U) throw new NeteaseError('login_required');
       rememberStreams(streams);
-      return streams.get(id);
-    }).finally(() => { if (streamRequests.get(id) === request) streamRequests.delete(id); });
-    streamRequests.set(id, request);
-    pending = request;
+      return streams;
+    });
+    for (const id of missing) {
+      const pending = batch.then(streams => streams.get(id))
+        .finally(() => { if (streamRequests.get(id) === pending) streamRequests.delete(id); });
+      streamRequests.set(id, pending);
+    }
   }
-  return pending;
+  await Promise.all(uniqueIds.map(async id => {
+    if (resolved.has(id)) return;
+    const stream = await streamRequests.get(id);
+    if (stream) resolved.set(id, stream);
+  }));
+  return resolved;
+}
+
+export async function resolveSearchStream(id: number) {
+  return (await resolveSearchStreams([id])).get(id);
 }
 
 export async function resolveSearchUrl(id: number) {

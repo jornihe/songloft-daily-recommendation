@@ -3,7 +3,8 @@ import {
 } from './selection.mjs';
 import {
   cloudStatus, filterPlayableTracks, findCloudVoiceSong, initCloud, listCloudPlaylists, loadCloudPlaylist,
-  listRadioSongs, maintainCloud, nextRadioSong, pollCloudLogin, prepareCloud, resolveCloudUrl, resolveSearchStream, resolveSearchUrl, searchCloud,
+  listRadioSongs, maintainCloud, nextRadioSong, pollCloudLogin, prepareCloud,
+  resolveCloudUrl, resolveSearchStream, resolveSearchStreams, resolveSearchUrl, searchCloud,
   startCloudLogin, withCloudDeadline,
 } from './cloud.ts';
 import { musicUrl, NeteaseError } from './netease.mjs';
@@ -652,6 +653,15 @@ globalThis.onHTTPRequest = async request => {
       const songs = await searchCloud(keyword);
       if (songs[0]) void resolveSearchUrl(songs[0].id).catch(() => {});
       return reply({ songs });
+    }
+    if (request.path === '/netease/quality' && request.method === 'POST') {
+      const ids = parseSearchRequest(request.body)?.ids;
+      if (!Array.isArray(ids) || ids.length > 24 ||
+          !ids.every(id => Number.isSafeInteger(id) && id > 0)) return reply({ error: 'invalid_tracks' }, 400);
+      const streams = await resolveSearchStreams(ids);
+      const tracks = [...streams].flatMap(([id, { format, bitrate }]) =>
+        format ? [{ id, format, bitrate }] : []);
+      return reply({ tracks });
     }
     if (request.path === '/netease/playlists' && request.method === 'GET') {
       return reply({ playlists: await listCloudPlaylists() });
