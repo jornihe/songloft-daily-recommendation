@@ -196,7 +196,7 @@ function render() {
     : online.issue ? '网易云日推暂不可用'
     : online.songs.length && online.date === data.day ? '网易云已连接' : '网易云已登录';
   signal.dataset.state = online.issue ? 'issue' : online.authorized ? 'active' : '';
-  voiceText.textContent = data.voiceConnected ? '说「小爱同学，放歌」优先播网易云，连不上就播 NAS。'
+  voiceText.textContent = data.voiceConnected ? '说「小爱同学，放歌」优先播放网易云每日推荐，开启一天精彩。'
     : '语音监听暂未连接。歌单就绪后，可从这里直接投放到音箱。';
   loginButton.textContent = online.authorized ? '重新扫码' : '扫码登录';
   loginLink.hidden = true;
