@@ -27,11 +27,16 @@ const loginStatus = get('login-status');
 const newCode = get('new-code');
 const tabs = [...document.querySelectorAll('[role="tab"]')];
 const searchForm = get('cloud-search');
+const searchLibrary = get('search-library');
+const searchToggle = get('search-toggle');
+const searchPopover = get('search-popover');
 const searchKeyword = get('search-keyword');
 const searchButton = get('search-button');
 const searchFeedback = get('search-feedback');
 const searchResults = get('search-results');
-const searchAudio = get('search-audio');
+const webPlayer = get('web-player');
+const webAudio = get('web-audio');
+const nowPlaying = get('now-playing');
 const playlistsSelect = get('own-playlists');
 const playlistFeedback = get('playlist-feedback');
 const playlistTracks = get('playlist-tracks');
@@ -78,19 +83,58 @@ function formatTime(value) {
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
 }
 
-function trackRow(song, index, playAction) {
+function songloftResource(path) {
+  const basePath = new URL(document.baseURI).pathname.match(/^(.*?)\/api\/v1\/jsplugin\//)?.[1] || '';
+  const url = new URL(basePath + path, document.baseURI);
+  const token = host.getAuthToken();
+  if (token) url.searchParams.set('access_token', token);
+  return url.href;
+}
+
+function coverThumbnail(cover, className) {
+  const art = document.createElement('span');
+  art.className = 'cover-art ' + className;
+  art.setAttribute('aria-hidden', 'true');
+  if (!cover) return art;
+
+  let src = cover;
+  if (/^\/api\/v1\/songs\/\d+\/cover(?:\?|$)/.test(cover)) {
+    const url = new URL(songloftResource(cover));
+    url.searchParams.set('w', '96');
+    src = url.href;
+  } else if (!/^https?:\/\//i.test(cover)) {
+    return art;
+  }
+
+  const image = document.createElement('img');
+  image.alt = '';
+  image.loading = 'lazy';
+  image.decoding = 'async';
+  image.referrerPolicy = 'no-referrer';
+  image.addEventListener('error', () => image.remove(), { once: true });
+  image.src = src;
+  art.append(image);
+  return art;
+}
+
+function trackRow(song, index, playOnSpeaker, catalogTrack = false) {
   const row = document.createElement('tr');
   const position = row.insertCell();
   position.className = 'track-order';
   position.textContent = index + 1;
   const songCell = row.insertCell();
+  const identity = document.createElement('div');
+  identity.className = 'track-identity';
+  const text = document.createElement('div');
   const title = document.createElement('div');
   title.className = 'track-title';
   title.textContent = song.title || '未命名歌曲';
   const artist = document.createElement('div');
   artist.className = 'track-artist';
   artist.textContent = song.artist || '未知艺术家';
-  songCell.append(title, artist);
+  text.append(title, artist);
+  identity.append(coverThumbnail(song.cover, 'track-cover'), text);
+  songCell.append(identity);
   const album = row.insertCell();
   album.className = 'album-column';
   album.textContent = song.album || '—';
@@ -99,13 +143,18 @@ function trackRow(song, index, playAction) {
   duration.textContent = formatTime(song.duration);
   const control = row.insertCell();
   control.className = 'track-action';
-  const play = document.createElement('button');
-  play.type = 'button';
-  play.className = 'action';
-  play.textContent = '播放';
-  play.setAttribute('aria-label', '在音箱从' + song.title + '开始播放');
-  play.addEventListener('click', playAction);
-  control.append(play);
+  const actions = document.createElement('div');
+  actions.className = 'actions';
+  for (const [label, play] of [['网页播放', () => playLibraryInBrowser(song, catalogTrack)], ['音箱播放', playOnSpeaker]]) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'action';
+    button.textContent = label;
+    button.setAttribute('aria-label', label + '《' + song.title + '》');
+    button.addEventListener('click', play);
+    actions.append(button);
+  }
+  control.append(actions);
   return row;
 }
 
@@ -134,7 +183,7 @@ function renderTracks() {
   }
   const fragment = document.createDocumentFragment();
   for (const [index, song] of songs.entries()) {
-    fragment.append(trackRow(song, index, () => playRecommended(source, song.id)));
+    fragment.append(trackRow(song, index, () => playRecommended(source, song.id), true));
   }
   rows.replaceChildren(fragment);
   updateButtons();
@@ -150,7 +199,6 @@ function render() {
   voiceText.textContent = data.voiceConnected ? '说「小爱同学，放歌」优先播网易云，连不上就播 NAS。'
     : '语音监听暂未连接。歌单就绪后，可从这里直接投放到音箱。';
   loginButton.textContent = online.authorized ? '重新扫码' : '扫码登录';
-  for (const key of ['netease', 'nas']) get(`count-${key}`).textContent = data[key].songs.length;
   loginLink.hidden = true;
   retry.hidden = true;
   renderTracks();
@@ -174,18 +222,29 @@ function showSearchStatus(message, isError = false) {
   searchFeedback.dataset.state = isError ? 'error' : '';
 }
 
+function setSearchExpanded(expanded) {
+  searchPopover.hidden = !expanded;
+  searchToggle.setAttribute('aria-expanded', String(expanded));
+  searchToggle.textContent = expanded ? '收起结果' : '展开结果';
+}
+
+searchToggle.addEventListener('click', () => setSearchExpanded(searchPopover.hidden));
+searchLibrary.addEventListener('keydown', event => {
+  if (event.key !== 'Escape' || searchPopover.hidden) return;
+  event.preventDefault();
+  setSearchExpanded(false);
+  searchToggle.focus();
+});
+document.addEventListener('pointerdown', event => {
+  if (!searchPopover.hidden && !searchLibrary.contains(event.target)) setSearchExpanded(false);
+});
+
 function renderSearchResults(songs) {
   const fragment = document.createDocumentFragment();
   for (const song of songs) {
     const row = document.createElement('li');
     row.className = 'search-result';
-    const cover = document.createElement(song.cover ? 'img' : 'div');
-    cover.className = 'search-cover';
-    if (song.cover) {
-      cover.src = song.cover;
-      cover.alt = '';
-      cover.loading = 'lazy';
-    }
+    const cover = coverThumbnail(song.cover, 'search-cover');
     const text = document.createElement('div');
     const title = document.createElement('p');
     title.className = 'search-title';
@@ -222,6 +281,48 @@ function searchFailure(error, fallback) {
   return fallback;
 }
 
+function closeWebPlayer() {
+  webAudio.pause();
+  webPlayer.hidden = true;
+}
+
+async function playInBrowser(song, catalogTrack = false) {
+  const useHostPlayer = host.host?.isAvailable() && typeof host.player?.setQueue === 'function';
+  const target = useHostPlayer ? 'player' : 'browser';
+  const result = catalogTrack
+    ? { songId: song.id, url: useHostPlayer ? '' : songloftResource('/api/v1/songs/' + song.id + '/play') }
+    : await host.apiPost('/netease/play', { id: song.id, target, ...(useHostPlayer && { track: song }) });
+  if (useHostPlayer) {
+    if (!result.songId) throw new Error(result.error);
+    closeWebPlayer();
+    await host.player.setQueue([result.songId], { startIndex: 0 });
+    return true;
+  }
+  if (!result.url) throw new Error(result.error);
+  webAudio.src = result.url;
+  nowPlaying.textContent = [song.title, song.artist].filter(Boolean).join(' · ');
+  webPlayer.hidden = false;
+  try {
+    await webAudio.play();
+    return true;
+  } catch (error) {
+    if (error.name === 'NotAllowedError') return false;
+    throw error;
+  }
+}
+
+function playLibraryInBrowser(song, catalogTrack) {
+  void operation('正在准备《' + song.title + '》…', async () => {
+    const started = await playInBrowser(song, catalogTrack);
+    alertStatus(started ? '' : '点击网页播放器上的播放按钮继续。');
+  }, error => searchFailure(error, '网页播放失败，请稍后重试。'));
+}
+
+get('close-web-player').addEventListener('click', closeWebPlayer);
+webAudio.addEventListener('error', () => {
+  if (!webPlayer.hidden) nowPlaying.textContent = '网页音频加载失败，请重新点播。';
+});
+
 let playRequestRunning = false;
 async function playSearchResult(song, target, button) {
   if (playRequestRunning) return;
@@ -229,28 +330,15 @@ async function playSearchResult(song, target, button) {
   button.disabled = true;
   showSearchStatus('正在准备《' + song.title + '》…');
   try {
-    const toMainPlayer = target === 'browser' && host.host?.isAvailable() && typeof host.player?.setQueue === 'function';
-    const destination = toMainPlayer ? 'player' : target;
-    const result = await host.apiPost('/netease/play', { id: song.id, target: destination, ...(destination !== 'browser' && { track: song }) });
-    if (toMainPlayer) {
-      if (!result.songId) throw new Error(result.error);
-      searchAudio.pause();
-      get('search-player').hidden = true;
-      await host.player.setQueue([result.songId], { startIndex: 0 });
-      showSearchStatus('SongLoft 正在播放《' + song.title + '》。');
+    if (target === 'browser') {
+      const started = await playInBrowser(song);
+      showSearchStatus(started ? '网页正在播放《' + song.title + '》。' : '点击网页播放器上的播放按钮继续。');
       return;
     }
-    if (target === 'speaker' && result.accepted) {
-      searchAudio.pause();
-      showSearchStatus((result.speaker || '小米音箱') + '正在播放《' + result.currentSong.title + '》。');
-      return;
-    }
-    if (!result.url) throw new Error(result.error);
-    searchAudio.src = result.url;
-    get('now-playing').textContent = [song.title, song.artist].filter(Boolean).join(' · ');
-    get('search-player').hidden = false;
-    showSearchStatus();
-    await searchAudio.play().catch(() => showSearchStatus('点击播放器上的播放按钮继续。'));
+    const result = await host.apiPost('/netease/play', { id: song.id, target, track: song });
+    if (!result.accepted) throw new Error(result.error);
+    closeWebPlayer();
+    showSearchStatus((result.speaker || '小米音箱') + '正在播放《' + result.currentSong.title + '》。');
   } catch (error) {
     showSearchStatus(searchFailure(error, '播放失败，请稍后重试。'), true);
   } finally {
@@ -258,10 +346,6 @@ async function playSearchResult(song, target, button) {
     playRequestRunning = false;
   }
 }
-
-searchAudio.addEventListener('error', () => {
-  showSearchStatus('音频加载失败，请重新点播放获取地址。', true);
-});
 
 searchForm.addEventListener('submit', async event => {
   event.preventDefault();
@@ -271,6 +355,8 @@ searchForm.addEventListener('submit', async event => {
   updateButtons();
   renderSearchResults([]);
   showSearchStatus('正在搜索…');
+  searchToggle.hidden = false;
+  setSearchExpanded(true);
   try {
     const { songs } = await host.apiPost('/netease/search', { keyword });
     if (!Array.isArray(songs)) throw new Error('search_unavailable');
@@ -397,6 +483,7 @@ async function playOwnPlaylist(songId) {
   try {
     const result = await host.apiPost('/netease/playlists/play', { id, songId });
     if (!result.accepted) throw new Error(result.error);
+    closeWebPlayer();
     showPlaylistStatus(result.currentSong?.title
       ? (result.speaker || '音箱') + '正在播放《' + result.currentSong.title + '》。'
       : '已将歌单发送到音箱。');
@@ -531,6 +618,7 @@ function playRadio(songId) {
   void operation('正在准备私人漫游…', async () => {
     const result = await host.apiPost('/netease/radio/play', { songId });
     if (!result.accepted) throw new Error(result.error);
+    closeWebPlayer();
     const current = result.currentSong;
     alertStatus(current?.title ? '私人漫游正在播放《' + current.title + '》。' : '私人漫游已发送到音箱。');
   }, error => error.message.includes('radio_track_changed') ? '漫游队列已更新，请重新选择歌曲。'
@@ -541,6 +629,7 @@ function playRecommended(selected, songId) {
   void operation(`正在投放${name}…`, async () => {
     const result = await host.apiPost('/manage/play', { source: selected, songId });
     if (!result.accepted) throw new Error(result.error);
+    closeWebPlayer();
     const current = result.currentSong;
     alertStatus(current?.title ? (result.speaker || '音箱') + '正在播放《' + current.title + '》。'
       : '已将' + name + '发送到' + (result.speaker || '音箱') + '。');

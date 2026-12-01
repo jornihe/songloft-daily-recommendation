@@ -13,6 +13,7 @@ test('live default voice commands prefer the authorized daily songs and fall bac
   const list = { id: 32, name: '每日推荐' };
   const online = { id: 33, name: '网易云每日推荐' };
   const searchQueueId = 34;
+  const radioQueueId = 35;
   const owned = new Map();
   const items = new Map();
   let failOnline = false;
@@ -20,6 +21,7 @@ test('live default voice commands prefer the authorized daily songs and fall bac
   let audioRequests = 0;
   let secondSpeakerManaged = false;
   let selectedSpeaker = 'speaker';
+  let managedNetEaseQueue = true;
   globalThis.songloft = {
     storage: { get: key => storage.get(key), set: (key, value) => storage.set(key, value) },
     songs: {
@@ -29,19 +31,21 @@ test('live default voice commands prefer the authorized daily songs and fall bac
     playlists: {
       list: () => [...owned.values()],
       create: ({ name, description }) => {
-        const created = name === list.name ? list : name === online.name ? online : { id: searchQueueId, name, description };
+        const created = name === list.name ? list : name === online.name ? online : {
+          id: name === '网易云私人漫游' ? radioQueueId : searchQueueId, name, description,
+        };
         owned.set(created.id, created);
         return created;
       },
       getById: id => owned.get(id),
-      getSongs: id => items.get(id) || [],
+      getSongs: id => (items.get(id) || []).map(song => ({ ...song, cover_url: `/api/v1/songs/${song.id}/cover` })),
       replaceSongs: (id, ids) => { items.set(id, ids.map(id => ({ id }))); },
     },
     plugin: { getHostUrl: async () => 'http://songloft.local', getToken: async () => 'test-token' },
     comm: { call: async (plugin, action, body) => {
       assert.equal(plugin, 'miot');
       if (action === 'register-search-provider') return { success: true, data: { ok: true } };
-      if (action === 'netease-playback-capabilities') return { success: true, data: { managedQueue: true } };
+      if (action === 'netease-playback-capabilities') return { success: true, data: { managedQueue: managedNetEaseQueue } };
       if (action === 'play-netease-daily') {
         calls.push(body);
         return { success: true, data: { ok: !failOnline } };
@@ -78,9 +82,10 @@ test('live default voice commands prefer the authorized daily songs and fall bac
       ] } });
     }
     if (url.endsWith('/radio/get')) {
+      const playable = managedNetEaseQueue ? { id: 9001, name: '漫游单曲' } : { id: 9003, name: '备用漫游' };
       return Response.json({ code: 200, data: [
         { id: 9002, name: '只有试听', ar: [{ name: '歌手' }] },
-        { id: 9001, name: '漫游单曲', ar: [{ name: '歌手' }] },
+        { ...playable, ar: [{ name: '歌手' }] },
       ] });
     }
     if (url.endsWith('/player/url/v1')) {
@@ -88,6 +93,7 @@ test('live default voice commands prefer the authorized daily songs and fall bac
       return Response.json({ code: 200, data: [
         { id: 9001, code: 200, url: 'https://m1.music.126.net/full.mp3', freeTrialInfo: null },
         { id: 9002, code: 200, url: 'https://m1.music.126.net/preview.mp3', freeTrialInfo: { end: 30 } },
+        { id: 9003, code: 200, url: 'https://m1.music.126.net/radio.mp3', freeTrialInfo: null },
       ] });
     }
     if (url.endsWith('/mina/devices')) {
@@ -103,6 +109,11 @@ test('live default voice commands prefer the authorized daily songs and fall bac
       assert.ok(url.endsWith('/player/play'));
       assert.deepEqual(items.get(searchQueueId), [{ id: command.song_id }]);
       return Response.json({ success: true, data: { current_song: { id: command.song_id, title: '网络点播', artist: '歌手' } } });
+    }
+    if (command.playlist_id === radioQueueId) {
+      assert.ok(url.endsWith('/player/play'));
+      assert.equal(command.play_mode, 'order');
+      return Response.json({ success: true, data: { current_song: { id: command.song_id, title: '备用漫游' } } });
     }
     if (failOnline && command.playlist_id === 33) return Response.json({ success: false });
     return Response.json({ success: true });
@@ -163,7 +174,8 @@ test('live default voice commands prefer the authorized daily songs and fall bac
     const manage = await globalThis.onHTTPRequest({ method: 'GET', path: '/manage' });
     const page = JSON.parse(manage.body);
     assert.equal(page.nas.songs.length, 30);
-    assert.deepEqual(page.netease.songs, [{ id: 700 }]);
+    assert.match(page.nas.songs[0].cover, /^\/api\/v1\/songs\/\d+\/cover$/);
+    assert.deepEqual(page.netease.songs, [{ id: 700, cover: '/api/v1/songs/700/cover' }]);
     assert.equal(page.voiceConnected, true);
     const manual = async body => globalThis.onHTTPRequest({ method: 'POST', path: '/manage/play', body });
     assert.equal((await manual('{bad json')).statusCode, 400);
@@ -215,6 +227,15 @@ test('live default voice commands prefer the authorized daily songs and fall bac
       method: 'POST', path: '/netease/radio/play', body: JSON.stringify({ songId: 9001 }),
     });
     assert.deepEqual(JSON.parse(radioPlay.body).currentSong, { id: 700, title: '漫游单曲' });
+    managedNetEaseQueue = false;
+    const now = Date.now;
+    Date.now = () => now() + 61_000;
+    try {
+      assert.deepEqual((await post('/netease/radio/play')).currentSong, { id: 700, title: '备用漫游' });
+      assert.equal(calls.at(-1).playlist_id, radioQueueId);
+    } finally {
+      Date.now = now;
+    }
     assert.match((await post('/netease/login/start')).url, /^https:\/\/music\.163\.com\/login/);
   } finally {
     await globalThis.onDeinit();

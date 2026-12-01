@@ -1,6 +1,6 @@
 {
   "name": "songloft-daily-recommendation",
-  "version": "1.5.8",
+  "version": "1.6.1",
   "type": "module",
   "private": true,
   "scripts": {
