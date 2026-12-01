@@ -3,7 +3,7 @@ import {
 } from './selection.mjs';
 import {
   cloudStatus, filterPlayableTracks, findCloudVoiceSong, initCloud, listCloudPlaylists, loadCloudPlaylist,
-  listRadioSongs, maintainCloud, nextRadioSong, pollCloudLogin, prepareCloud, resolveCloudUrl, resolveSearchUrl, searchCloud,
+  listRadioSongs, maintainCloud, nextRadioSong, pollCloudLogin, prepareCloud, resolveCloudUrl, resolveSearchStream, resolveSearchUrl, searchCloud,
   startCloudLogin, withCloudDeadline,
 } from './cloud.ts';
 import { musicUrl, NeteaseError } from './netease.mjs';
@@ -714,12 +714,15 @@ globalThis.onHTTPRequest = async request => {
       if (target !== 'browser' && (typeof input.track?.title !== 'string' || !input.track.title.trim())) {
         return reply({ error: 'missing_track_metadata' }, 400);
       }
-      const [url, speaker] = await Promise.all([
-        resolveSearchUrl(id),
+      const [stream, speaker] = await Promise.all([
+        resolveSearchStream(id),
         target === 'speaker' ? resolveSpeaker() : undefined,
       ]);
-      if (!url) return reply({ error: 'full_stream_unavailable' }, 404);
-      if (target === 'browser') return reply({ url });
+      if (!stream) return reply({ error: 'full_stream_unavailable' }, 404);
+      if (target === 'browser') {
+        const { url, level, bitrate, format } = stream;
+        return reply({ url, level, bitrate, format });
+      }
       const text = (value: unknown) => typeof value === 'string' ? value.trim().slice(0, 200) : '';
       const track = {
         id, title: text(input.track.title), artist: text(input.track.artist), album: text(input.track.album),

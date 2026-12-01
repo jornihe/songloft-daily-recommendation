@@ -10,6 +10,7 @@ const USER_AGENT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36
 // Public client protocol constant. A logged-in request still needs the user's session.
 const PROTOCOL_KEY = utf8ToBytes('e82ckenh8dichen8');
 const COOKIE_NAMES = ['MUSIC_U', '__csrf', 'NMTID'];
+const STEREO_LEVELS = ['jymaster', 'hires', 'lossless', 'exhigh', 'higher', 'standard'];
 
 export function readSessionCookies(headers, previous = {}) {
   const next = { ...previous };
@@ -182,15 +183,41 @@ export function verifiedAudio(rows, ids, now = Date.now()) {
     if (!allowed.has(row.id) || !url || row.code !== 200 || row.freeTrialInfo != null || row.freeTrialPrivilege?.cannotListenReason) continue;
     const expires = Math.min(450, Number(row.expi || 450));
     if (expires < 30) continue;
-    result.set(row.id, { url, until: now + expires * 1000 - 20000 });
+    const stream = { url, until: now + expires * 1000 - 20000 };
+    if (STEREO_LEVELS.includes(row.level)) stream.level = row.level;
+    if (Number.isSafeInteger(row.br) && row.br > 0) stream.bitrate = row.br;
+    if (typeof row.type === 'string' && /^[a-z0-9]{2,8}$/i.test(row.type)) stream.format = row.type.toLowerCase();
+    result.set(row.id, stream);
   }
   return result;
 }
 
 export async function audioUrls(ids, session) {
-  if (!ids.length) return new Map();
-  const result = await post('/api/song/enhance/player/url/v1', {
-    ids: JSON.stringify(ids), level: 'standard', encodeType: 'mp3',
-  }, session, [200], 5000);
-  return verifiedAudio(Array.isArray(result.data) ? result.data : [], ids);
+  const best = new Map();
+  const uniqueIds = [...new Set(ids)];
+  const deadline = Date.now() + 4800;
+  let lastError;
+  for (const [index, level] of STEREO_LEVELS.entries()) {
+    const remainingIds = uniqueIds.filter(id => {
+      const stream = best.get(id);
+      return !stream || (stream.level && STEREO_LEVELS.indexOf(stream.level) > index);
+    });
+    const timeout = deadline - Date.now();
+    if (!remainingIds.length || timeout < 250) break;
+    try {
+      const response = await post('/api/song/enhance/player/url/v1', {
+        ids: JSON.stringify(remainingIds), level, encodeType: index < 3 ? 'flac' : 'mp3',
+      }, session, [200], timeout);
+      const streams = verifiedAudio(Array.isArray(response.data) ? response.data : [], remainingIds);
+      for (const [id, stream] of streams) {
+        const previous = best.get(id);
+        if (!previous || (stream.level &&
+            STEREO_LEVELS.indexOf(stream.level) < STEREO_LEVELS.indexOf(previous.level))) best.set(id, stream);
+      }
+    } catch (error) {
+      lastError = error;
+    }
+  }
+  if (!best.size && lastError) throw lastError;
+  return best;
 }

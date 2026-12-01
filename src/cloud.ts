@@ -12,7 +12,7 @@ const RECHECK = 240000;
 
 type Session = { deviceId: string; cookies: Record<string, string> };
 type CloudList = { playlistId: number; day: string; songIds: number[]; previousIds: number[]; total: number };
-type Stream = { url: string; until: number };
+type Stream = { url: string; until: number; level?: string; bitrate?: number; format?: string };
 type ReplaceSongs = (id: number, ids: number[]) => Promise<void>;
 
 let session: Session | undefined;
@@ -333,10 +333,10 @@ export async function nextRadioSong(songId?: number) {
   return undefined;
 }
 
-export async function resolveSearchUrl(id: number) {
+export async function resolveSearchStream(id: number) {
   const active = requireSession();
   const cached = streamCache.get(id);
-  if (cached && Date.now() < cached.until) return cached.url;
+  if (cached && Date.now() < cached.until) return cached;
   let pending = streamRequests.get(id);
   if (!pending) {
     const request = audioUrls([id], active).then(streams => {
@@ -347,7 +347,11 @@ export async function resolveSearchUrl(id: number) {
     streamRequests.set(id, request);
     pending = request;
   }
-  return (await pending)?.url;
+  return pending;
+}
+
+export async function resolveSearchUrl(id: number) {
+  return (await resolveSearchStream(id))?.url;
 }
 
 export async function findCloudVoiceSong(keyword: string, hint?: { title?: string; artist?: string }) {

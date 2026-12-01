@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { ownPlaylists, personalRadio, playlistTracks, readSessionCookies, searchSongs, verifiedAudio } from '../src/netease.mjs';
+import { audioUrls, ownPlaylists, personalRadio, playlistTracks, readSessionCookies, searchSongs, verifiedAudio } from '../src/netease.mjs';
 import { voiceSongMatches } from '../src/voice-search.mjs';
 
 test('save only the recognized session cookies and respect revocation', () => {
@@ -38,6 +38,31 @@ test('search uses the logged-in session and normalizes song metadata', async t =
   assert.deepEqual(songs, [
     { id: 12, title: '南风', artist: '陈升', album: '夏', duration: 367, cover: '', vip: true },
   ]);
+});
+
+test('audio selection keeps the best full stream returned for each track', async t => {
+  const row = (id, level, br, type) => ({
+    id, code: 200, url: `https://m1.music.126.net/${id}.${type}`, level, br, type,
+  });
+  const fetch = t.mock.method(globalThis, 'fetch', async url => {
+    assert.match(url, /\/player\/url\/v1$/);
+    return Response.json({ code: 200, data: fetch.mock.callCount() === 1 ? [
+      row(1, 'jymaster', 2800000, 'flac'),
+      row(2, 'lossless', 970000, 'flac'),
+      { ...row(3, 'hires', 1800000, 'flac'), freeTrialInfo: { end: 30 } },
+    ] : [
+      row(1, 'standard', 128000, 'mp3'),
+      row(2, 'hires', 1600000, 'flac'),
+      row(3, 'exhigh', 320000, 'mp3'),
+    ] });
+  });
+  const streams = await audioUrls([1, 2, 3], { deviceId: 'test', cookies: { MUSIC_U: 'authorized' } });
+  assert.deepEqual([...streams.values()].map(({ level, bitrate, format }) => [level, bitrate, format]), [
+    ['jymaster', 2800000, 'flac'],
+    ['hires', 1600000, 'flac'],
+    ['exhigh', 320000, 'mp3'],
+  ]);
+  assert.equal(fetch.mock.callCount(), 3);
 });
 
 test('voice search rejects unrelated covers and ranks exact songs before concert versions', () => {
