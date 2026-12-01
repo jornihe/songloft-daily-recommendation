@@ -162,7 +162,7 @@ function trackRow(song, index, playOnSpeaker, catalogTrack = false) {
   control.className = 'track-action';
   const actions = document.createElement('div');
   actions.className = 'actions';
-  for (const [label, play] of [['网页播放', () => playLibraryInBrowser(song, catalogTrack)], ['音箱播放', playOnSpeaker]]) {
+  for (const [label, play] of [['本地播放', () => playLibraryInBrowser(song, catalogTrack)], ['音箱播放', playOnSpeaker]]) {
     const button = document.createElement('button');
     button.type = 'button';
     button.className = 'action';
@@ -273,7 +273,7 @@ function renderSearchResults(songs) {
 
     const actions = document.createElement('div');
     actions.className = 'actions';
-    for (const [target, label] of [['browser', '网页播放'], ['speaker', '音箱播放']]) {
+    for (const [target, label] of [['browser', '本地播放'], ['speaker', '音箱播放']]) {
       const button = document.createElement('button');
       button.type = 'button';
       button.className = 'action';
@@ -331,8 +331,8 @@ async function playInBrowser(song, catalogTrack = false) {
 function playLibraryInBrowser(song, catalogTrack) {
   void operation('正在准备《' + song.title + '》…', async () => {
     const started = await playInBrowser(song, catalogTrack);
-    alertStatus(started ? '' : '点击网页播放器上的播放按钮继续。');
-  }, error => searchFailure(error, '网页播放失败，请稍后重试。'));
+    alertStatus(started ? '' : '点击本地播放器上的播放按钮继续。');
+  }, error => searchFailure(error, '本地播放失败，请稍后重试。'));
 }
 
 get('close-web-player').addEventListener('click', closeWebPlayer);
@@ -349,7 +349,7 @@ async function playSearchResult(song, target, button) {
   try {
     if (target === 'browser') {
       const started = await playInBrowser(song);
-      showSearchStatus(started ? '网页正在播放《' + song.title + '》。' : '点击网页播放器上的播放按钮继续。');
+      showSearchStatus(started ? '正在本地播放《' + song.title + '》。' : '点击本地播放器上的播放按钮继续。');
       return;
     }
     const result = await host.apiPost('/netease/play', { id: song.id, target, track: song });
