@@ -14,6 +14,8 @@
 
 从源码构建可运行 `npm ci`、`npm test` 和 `npm run build`，产物在 `dist/daily-recommendation.jsplugin.zip`。本项目是社区插件，与网易云音乐官方无隶属关系。
 
+桌面客户端可通过 `POST /music-source/roam` 获取下一批私人漫游歌曲。接口返回 SongLoft 歌曲 ID，由桌面客户端播放。
+
 在 SongLoft 插件管理中打开「网易云音乐」，可查看网易云与 NAS 歌单、更新网易云推荐、重新扫码登录，以及通过智能音箱播放所选歌单。有多台已接管音箱时，网页点播会优先使用智能音箱插件明确选中的设备。也可为插件开启「显示在导航栏」。插件页面及其管理接口使用 SongLoft 的登录状态。接口 `GET /api/v1/jsplugin/daily-recommendation/status` 提供生成和监听状态。
 
 在登录 SongLoft 的前提下，向插件的 `/netease/login/start` 发送 POST 会取得网易云官方二维码地址，通过 `/netease/login/check` 查询扫码状态，`/netease/refresh` 可核验当天歌单。完整接口前缀为 `/api/v1/jsplugin/daily-recommendation`。当前使用网易云扫码及播放接口，连接可能受上游服务变更影响。

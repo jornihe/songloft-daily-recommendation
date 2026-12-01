@@ -717,6 +717,22 @@ globalThis.onHTTPRequest = async request => {
     if (request.path === '/netease/radio' && request.method === 'GET') {
       return reply({ songs: await listRadioSongs() });
     }
+    if (request.path === '/music-source/roam' && request.method === 'POST') {
+      const exclude = parseSearchRequest(request.body)?.excludeSongIds;
+      if (!Array.isArray(exclude) || exclude.length > 50 ||
+          !exclude.every(id => Number.isSafeInteger(id) && id > 0)) {
+        return reply({ error: 'invalid_tracks' }, 400);
+      }
+      const blocked = new Set(exclude);
+      const tracks = [];
+      for (let i = 0; i < 3; i++) {
+        const track = await nextRadioSong();
+        if (!track) break;
+        tracks.push(track);
+      }
+      const songIds = tracks.length ? await saveAccountTracks(tracks) : [];
+      return reply({ songIds: songIds.filter(id => !blocked.has(id)) });
+    }
     if (request.path === '/netease/radio/play' && request.method === 'POST') {
       const input = request.body ? parseSearchRequest(request.body) : {};
       const requestedId = input?.songId;
