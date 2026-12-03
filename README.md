@@ -13,7 +13,7 @@
 
 ## 安装与使用
 
-1. 使用 SongLoft **2.13.13 或以上版本**。在支持 GitHub 发现的客户端中搜索「网易云音乐」，或下载 `daily-recommendation.jsplugin.zip` 后在插件管理中上传。[下载页](https://github.com/jornihe/songloft-netease-music/releases/latest)
+1. 使用 SongLoft **2.13.13 或以上版本**。在支持 GitHub 发现的客户端中搜索「网易云音乐」，或下载 `songloft-netease-music.jsplugin.zip` 后在插件管理中上传。[下载页](https://github.com/jornihe/songloft-netease-music/releases/latest)
 2. 打开「网易云音乐」并扫码登录，随后可在「我的歌单」「收藏的歌单」和「网易云搜歌」中浏览或播放。
 3. 使用小爱音箱时，另行启用「智能音箱」插件并接管设备。需要语音点播时，在该插件中启用语音监听和「网易云音乐」外部搜索源。
 
@@ -25,6 +25,6 @@ npm test
 npm run build
 ```
 
-安装包生成在 `dist/daily-recommendation.jsplugin.zip`。桌面端的漫游和头像接口位于 `/api/v1/jsplugin/daily-recommendation/music-source/`。
+安装包生成在 `dist/songloft-netease-music.jsplugin.zip`。
 
 这是 SongLoft 的社区插件。插件图标使用 Simple Icons 的网易云音乐标志。[图标来源](https://github.com/simple-icons/simple-icons/blob/develop/icons/neteasecloudmusic.svg)

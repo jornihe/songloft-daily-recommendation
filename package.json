@@ -1,10 +1,10 @@
 {
-  "name": "songloft-daily-recommendation",
-  "version": "1.6.12",
+  "name": "songloft-netease-music",
+  "version": "1.6.13",
   "type": "module",
   "private": true,
   "scripts": {
-    "build": "songloft-plugin build",
+    "build": "node scripts/build.mjs",
     "test": "node --test test/*.test.mjs"
   },
   "devDependencies": {
