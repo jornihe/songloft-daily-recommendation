@@ -16,9 +16,11 @@
 
 桌面客户端可通过 `POST /music-source/roam` 获取下一批私人漫游歌曲。接口返回 SongLoft 歌曲 ID，由桌面客户端播放。
 
-桌面端查找艺术家头像时，优先用曲库中的曲名、专辑和艺人署名核对 Apple Music 艺人页。备用音源可用已知的曲目 ID 或同一发行记录核对身份。资料不足时显示默认人物图标。已核实的别名共用头像，合唱和客串按主艺人显示。曲目匹配使用 [OpenCC](https://github.com/nk2028/opencc-js) 对齐简繁写法。
+桌面端查找艺术家头像时，优先从不同发行版本取样，用曲名、专辑和艺人署名核对 Apple Music 艺人页。备用音源可用已知的曲目 ID 或同一发行记录核对身份。合唱曲目保留完整署名，合唱头像可通过主艺人的个人作品核实。资料不足时显示默认人物图标。曲目匹配使用 [OpenCC](https://github.com/nk2028/opencc-js) 对齐简繁写法。
 
 陈升优先使用 Apple Music 的艺人照，Spotify 的已核实头像可备用。痛仰乐队使用巡演主办方公开的合照，李志在曲库唱片匹配时使用发行平台的艺人头像。[Apple Music 的陈升艺人页](https://music.apple.com/tw/artist/42053233) · [Spotify 的陈升艺人页](https://open.spotify.com/artist/1KkuALrf8T61dUSezl80Y4) · [PANDA RECORD 的痛仰乐队简介](https://panda-record.com/?p=1522) · [Apple Music 的李志艺人页](https://music.apple.com/us/artist/li-zhi/855182890)
+
+宋冬野的艺人照来自 Apple Music，Spotify 的已核实头像可备用。《白银饭店》的合唱署名可关联张玮玮的艺人照。[Apple Music 的宋冬野艺人页](https://music.apple.com/us/artist/song-dongye/701344136) · [Spotify 的宋冬野艺人页](https://open.spotify.com/artist/5aJFmaCc09jEz9ghzppUxo) · [Apple Music 的《白银饭店》发行页](https://music.apple.com/us/album/%E7%99%BD%E9%93%B6%E9%A5%AD%E5%BA%97/1707829774) · [Apple Music 的张玮玮艺人页](https://music.apple.com/us/artist/zhang-wei-wei/1031128317)
 
 在 SongLoft 插件管理中打开「网易云音乐」，可查看网易云与 NAS 歌单、更新网易云推荐、重新扫码登录，以及通过智能音箱播放所选歌单。有多台已接管音箱时，网页点播会优先使用智能音箱插件明确选中的设备。也可为插件开启「显示在导航栏」。插件页面及其管理接口使用 SongLoft 的登录状态。接口 `GET /api/v1/jsplugin/daily-recommendation/status` 提供生成和监听状态。
 

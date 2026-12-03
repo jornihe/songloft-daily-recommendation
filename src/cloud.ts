@@ -242,9 +242,29 @@ export async function artistPortraits(names: string[]) {
     artistAvatarCache.clear();
     portraitSession = active;
   }
-  const lookupSongs = async (name: string) => {
-    const songs = await songloft.songs.search(name);
-    return songs.filter(song => song.title && hasArtistCredit(song.artist || '', name)).map(song => {
+  let localApi: Promise<[string, string]> | undefined;
+  const lookupSongs = async (name: string, { preferSolo = false } = {}) => {
+    // The keyword search can fill its window with song titles before it sees
+    // an exact singer credit, particularly for short names such as 娃娃.
+    localApi ??= Promise.all([songloft.plugin.getHostUrl(), songloft.plugin.getToken()]);
+    const exact = await localApi.then(async ([host, token]) => {
+      const url = host.replace(/\/$/, '') + '/api/v1/songs?type=local,remote&limit=50&artist=' + encodeURIComponent(name);
+      const response = await fetch(url, {
+        headers: { Authorization: 'Bearer ' + token, 'X-Fetch-Timeout-Ms': '1300' },
+      });
+      if (!response.ok) return [];
+      const data = await response.json();
+      return Array.isArray(data.songs) ? data.songs : [];
+    }).catch(() => []);
+    const songs: Awaited<ReturnType<typeof songloft.songs.search>> =
+      exact.length ? exact : await songloft.songs.search(name);
+    const matches = songs.filter(song => song.title && hasArtistCredit(song.artist || '', name));
+    if (preferSolo) {
+      const key = artistCreditKey(name);
+      const fullCredit = (artist?: string | null) => artistCreditKey(artist || '') === key;
+      matches.sort((a, b) => Number(fullCredit(b.artist)) - Number(fullCredit(a.artist)));
+    }
+    return matches.map(song => {
       let sourceId: number | undefined;
       if (song.plugin_entry_path === 'daily-recommendation' && song.source_data) {
         try {

@@ -2,15 +2,28 @@ import { Converter } from 'opencc-js/t2cn';
 
 const toSimplified = Converter({ from: 'tw', to: 'cn' });
 const bobbyChenNames = new Set(['陈升', '陈昇', '陳升', '陳昇', 'bobby chen']);
+const knownArtists = new Map([
+  ['song dongye', '宋冬野'],
+  ['dongye song', '宋冬野'],
+  ['zhang wei wei', '张玮玮'],
+  ['deanie ip', '叶德娴'],
+  ['jonathan lee', '李宗盛'],
+  ['lo ta-you', '罗大佑'],
+]);
+const joinedCredits = new Map([
+  ['张玮玮和郭龙', ['张玮玮', '郭龙']],
+]);
 
 export function artistNameKey(name) {
   if (typeof name !== 'string') return '';
   const key = name.normalize('NFKC').trim().toLowerCase().replace(/\s+/g, ' ');
-  return bobbyChenNames.has(key) ? 'bobby chen' : toSimplified(key);
+  return bobbyChenNames.has(key) ? 'bobby chen' : knownArtists.get(key) ?? toSimplified(key);
 }
 
 function splitArtistCredit(name) {
-  return name.split(/\s*&\s*|\s+(?:feat(?:uring)?|ft)\.?\s+/i).map(part => part.trim()).filter(Boolean);
+  const explicit = joinedCredits.get(artistNameKey(name));
+  return explicit ?? name.split(/\s*[&＆、]\s*|\s+(?:feat(?:uring)?|ft)\.?\s+/i)
+    .map(part => part.trim()).filter(Boolean);
 }
 
 export function artistCreditKey(name) {
@@ -27,24 +40,35 @@ export function primaryCredit(name) {
 }
 
 export function recordingSamples(librarySongs) {
-  const unique = new Map();
+  const byRelease = new Map();
+  const extra = [];
+  const titles = new Set();
   for (const song of librarySongs) {
     if (!song.title || !song.album) continue;
-    const key = JSON.stringify([artistNameKey(song.title), albumKey(song.album)]);
-    unique.set(key, song);
-    if (unique.size >= 2) break;
+    const release = albumKey(song.album);
+    const key = JSON.stringify([titleKey(song.title), release]);
+    if (titles.has(key)) continue;
+    titles.add(key);
+    if (byRelease.has(release)) extra.push(song);
+    else byRelease.set(release, song);
+    if (byRelease.size === 3) break;
   }
-  return [...unique.values()];
+  return [...byRelease.values(), ...extra].slice(0, 3);
+}
+
+function titleKey(title) {
+  return artistNameKey(title).replace(/[^\p{L}\p{N}]+/gu, '');
 }
 
 function albumKey(album) {
-  return artistNameKey(album).replace(/\s*\((?:部分曲目|台湾百佳唱片\s*\d+)\)$/, '');
+  const label = artistNameKey(album).replace(/\s*\((?:部分曲目|台湾百佳唱片\s*\d+)\)$/, '');
+  return titleKey(label.replace(/\s+[–—-]\s+(?:ep|single)$/, ''));
 }
 
 export function recordingMatches(song, title, album) {
   const expectedAlbum = albumKey(song.album);
   return Boolean(expectedAlbum && expectedAlbum === albumKey(album) &&
-    artistNameKey(song.title) === artistNameKey(title));
+    titleKey(song.title) === titleKey(title));
 }
 
 export function uniqueArtist(artists) {

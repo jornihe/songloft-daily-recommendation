@@ -3,6 +3,7 @@ import test from 'node:test';
 import { audioUrls, accountPlaylists, personalRadio, playlistTracks, readSessionCookies, searchArtistPortrait, searchSongs, verifiedAudio } from '../src/netease.mjs';
 import { voiceSongMatches } from '../src/voice-search.mjs';
 import { applePortraitUrl } from '../src/apple-portrait.mjs';
+import { artistCreditKey, primaryCredit, recordingMatches, recordingSamples } from '../src/artist-identity.mjs';
 
 test('save only the recognized session cookies and respect revocation', () => {
   const headers = new Headers();
@@ -45,6 +46,51 @@ const publicSession = { deviceId: 'test', cookies: {} };
 const appleArt = 'https://is1-ssl.mzstatic.com/image/thumb/Features126/v4/a/b/c/profile.jpg';
 const artistMeta = (url = appleArt + '/1200x630cw.png') => '<meta property="og:image" content="' + url + '">';
 
+test('retains release diversity and recognizes a verified joined credit', () => {
+  const tracks = [
+    { title: '老宋', album: '雪泥鸿爪' },
+    { title: '来去诗', album: '雪泥鸿爪' },
+    { title: '安和桥', album: '安和桥北' },
+    { title: '郭源潮', album: '郭源潮' },
+  ];
+  assert.deepEqual(recordingSamples(tracks).map(track => track.title), ['老宋', '安和桥', '郭源潮']);
+  assert.equal(primaryCredit('張瑋瑋和郭龍'), '张玮玮');
+  assert.equal(artistCreditKey('张玮玮和郭龙'), artistCreditKey('张玮玮＆郭龙'));
+  assert.equal(primaryCredit('老王和他的狗'), '老王和他的狗');
+  const library = { title: '当爱已成往事', album: '滚石香港黄金十年：李宗盛精选' };
+  assert.equal(recordingMatches(library, '當愛已成往事', '滾石香港黃金十年 - 李宗盛精選'), true);
+});
+
+test('a duet uses the lead artist’s verified solo releases when the joint release cannot be matched', async t => {
+  t.mock.method(globalThis, 'fetch', async url => {
+    if (url === 'https://music.apple.com/tw/artist/33') return new Response(artistMeta());
+    if (url.startsWith('https://itunes.apple.com/search?')) {
+      const term = new URL(url).searchParams.get('term');
+      return Response.json({ results: term === '山丘 李宗盛' ? [
+        { artistId: 33, artistName: '李宗盛', trackName: '山丘', collectionName: '山丘' },
+      ] : [] });
+    }
+    return Response.json({ code: 200, result: {} });
+  });
+  const lookups = [];
+  const library = async (name, options) => {
+    lookups.push([name, options?.preferSolo]);
+    return name === '李宗盛'
+      ? [{ title: '山丘', album: '山丘' }]
+      : [{ title: '当爱已成往事', album: '滚石精选' }];
+  };
+  assert.equal(await searchArtistPortrait('李宗盛 & 林忆莲', publicSession, library), appleArt + '/400x400bb.jpg');
+  assert.deepEqual(lookups, [['李宗盛 & 林忆莲', undefined], ['李宗盛', true]]);
+});
+
+test('verified profiles restore Song Dongye and the primary singer of Baiyin Hotel', async t => {
+  t.mock.method(globalThis, 'fetch', async () => new Response(null, { status: 200 }));
+  assert.match(await searchArtistPortrait('宋冬野', publicSession), /mzstatic\.com\/.*c63ea474/);
+  const solo = await searchArtistPortrait('张玮玮', publicSession);
+  assert.match(solo, /mzstatic\.com\/.*ourxehwp/);
+  assert.equal(await searchArtistPortrait('张玮玮和郭龙', publicSession), solo);
+});
+
 test('Apple Music identifies the artist from the title, album, and credit across scripts', async t => {
   const fetch = t.mock.method(globalThis, 'fetch', async url => {
     if (url.startsWith('https://itunes.apple.com/search?')) return Response.json({ results: [
@@ -74,6 +120,15 @@ test('Apple Music album artwork and same-credit conflicts do not supply portrait
   assert.equal(await searchArtistPortrait('同名艺人', publicSession, lookup), '');
   assert.equal(fetch.mock.callCount(), 2);
   assert.equal(applePortraitUrl(artistMeta(appleArt.replace('Features126', 'Music126') + '/400x400bb.jpg')), '');
+  const portrait = appleArt.replace('Features126', 'AMCArtistImages221');
+  assert.equal(applePortraitUrl(artistMeta(portrait + '/1200x630cw.png')), portrait + '/400x400bb.jpg');
+});
+
+test('identical song titles on two separate releases resolve the respective vocalist', async () => {
+  const portrait = (name, album) =>
+    searchArtistPortrait(name, publicSession, async () => [{ title: '赤子', album }]);
+  assert.match(await portrait('葉德嫻', '皇后大道东'), /prsvciyv/);
+  assert.match(await portrait('娃娃', '原鄉'), /znemqktt/);
 });
 
 test('confirmed Bobby Chen aliases prefer Apple Music and use the verified Spotify portrait if it is unavailable', async t => {
@@ -114,7 +169,7 @@ test('a verified recording supplies the leading artist profile and rejects stock
       artist: { id: 20, avatar: image, cover: 'http://p4.music.126.net/cover.jpg' },
     } });
   });
-  const library = async () => [{ sourceId: 88, title: 'Things You Said' }];
+  const library = async (_name, { preferSolo } = {}) => preferSolo ? [] : [{ sourceId: 88, title: 'Things You Said' }];
   assert.equal(await searchArtistPortrait('Cody Fry Ft. Abby Cates', publicSession, library), 'https://p4.music.126.net/cody.jpg');
   for (const filename of ['album.jpg?param=256y256', '18686200114669622.jpg', '5639395138885805.png']) {
     image = 'https://p4.music.126.net/hash/' + filename;

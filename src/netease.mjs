@@ -136,6 +136,9 @@ const miserableFaithNames = new Set(['痛仰', '痛仰乐队', '痛苦的信仰'
 const miserableFaithPortrait = 'https://panda7.sakura.ne.jp/prhome/wp-content/uploads/2024/11/%E7%97%9B%E4%BB%B0_-ArtistPhoto-1024x683.jpg';
 const bobbyChenApplePortrait = 'https://is1-ssl.mzstatic.com/image/thumb/Features126/v4/49/8f/0e/498f0e9a-43e4-caed-7d09-b5ff9c4e4ce8/mzl.cggrafor.jpg/400x400bb.jpg';
 const bobbyChenSpotifyPortrait = 'https://image-cdn-fa.spotifycdn.com/image/ab67616100005174bfbfc8d2eb9d49de7e779823';
+const songDongyeApplePortrait = 'https://is1-ssl.mzstatic.com/image/thumb/Features125/v4/c6/3e/a4/c63ea474-5fd9-acbe-4494-d83fc3e1c9ba/pr_source.png/400x400bb.jpg';
+const songDongyeSpotifyPortrait = 'https://image-cdn-fa.spotifycdn.com/image/ab676161000051747133318e8cb780cc38c87768';
+const zhangWeiweiPortrait = 'https://is1-ssl.mzstatic.com/image/thumb/Features126/v4/1d/10/02/1d1002b9-593b-0769-52f1-da3690d01c37/mzl.ourxehwp.jpg/400x400bb.jpg';
 const liZhiPortrait = 'https://is1-ssl.mzstatic.com/image/thumb/Features125/v4/e4/43/3c/e4433cb5-10ac-3b04-5b0e-539e2c6bf275/mzl.kinvoest.jpg/400x400bb.jpg';
 const liZhiRecordings = [
   { title: '被禁忌的游戏', album: '被禁忌的游戏' },
@@ -143,6 +146,23 @@ const liZhiRecordings = [
   { title: '和你在一起', album: '这个世界会好吗' },
   { title: '天空之城', album: '我爱南京' },
 ];
+const verifiedRecordingPortraits = new Map([
+  ['李宗盛', {
+    url: 'https://is1-ssl.mzstatic.com/image/thumb/AMCArtistImages221/v4/18/00/86/180086c6-e8a8-a0ba-9f05-35aa1b5fec2b/ami-identity-c8a9847a654b4bf6efe77f7f3acdbde1-2025-05-07T06-04-29.911Z_cropped.png/400x400bb.jpg',
+    recordings: [
+      { title: '当爱已成往事', album: '滚石香港黄金十年 - 李宗盛精选' },
+      { title: '寂寞难耐', album: '生命中的精灵' },
+    ],
+  }],
+  ['叶德娴', {
+    url: 'https://is1-ssl.mzstatic.com/image/thumb/Features115/v4/dc/79/42/dc7942f1-eafc-2bb7-fd9a-ae7b7dcc37bc/mzl.prsvciyv.jpg/400x400bb.jpg',
+    recordings: [{ title: '赤子', album: '皇后大道东' }],
+  }],
+  ['娃娃', {
+    url: 'https://is1-ssl.mzstatic.com/image/thumb/Features115/v4/9b/81/0c/9b810cba-1388-6063-0a23-916606cd8212/mzl.znemqktt.jpg/400x400bb.jpg',
+    recordings: [{ title: '赤子', album: '原乡' }],
+  }],
+]);
 const stockPortraits = new Set(['18686200114669622', '5639395138885805']);
 
 function artworkKey(url) {
@@ -198,23 +218,48 @@ async function neteasePortrait(name, librarySongs, session) {
 }
 
 export async function searchArtistPortrait(name, session, lookupSongs = async () => []) {
-  const leadKey = artistNameKey(primaryCredit(name));
+  const lead = primaryCredit(name);
+  const leadKey = artistNameKey(lead);
   if (!leadKey) return '';
-  if (leadKey === 'bobby chen') {
-    const apple = await fetch(bobbyChenApplePortrait, {
-      method: 'HEAD', headers: { 'X-Fetch-Timeout-Ms': '1600' },
-    }).catch(() => null);
-    return apple?.ok ? bobbyChenApplePortrait : bobbyChenSpotifyPortrait;
-  }
+  if (leadKey === 'bobby chen') return verifiedPortrait(bobbyChenApplePortrait, bobbyChenSpotifyPortrait);
+  if (leadKey === '宋冬野') return verifiedPortrait(songDongyeApplePortrait, songDongyeSpotifyPortrait);
+  if (leadKey === '张玮玮') return zhangWeiweiPortrait;
   if (miserableFaithNames.has(leadKey)) return miserableFaithPortrait;
 
   const librarySongs = await lookupSongs(name);
+  const verified = verifiedRecordingPortraits.get(leadKey);
+  if (verified && librarySongs.some(song =>
+    verified.recordings.some(reference => recordingMatches(reference, song.title, song.album))
+  )) return verified.url;
   if (leadKey === '李志' && librarySongs.some(song =>
     liZhiRecordings.some(reference => recordingMatches(reference, song.title, song.album))
   )) return liZhiPortrait;
 
+  const credit = recordedPortrait(name, librarySongs, session);
+  if (artistNameKey(name) === leadKey) return credit;
+
+  // A collaborator's own releases can identify the singer when platforms list
+  // different releases or artist order for a duet. Keep exact group matches first.
+  const leadPortrait = lookupSongs(lead, { preferSolo: true })
+    .then(songs => recordedPortrait(lead, songs, { ...session, cookies: { ...session.cookies } }));
+  const [credited, primary] = await Promise.allSettled([credit, leadPortrait]);
+  if (credited.status === 'fulfilled' && credited.value) return credited.value;
+  if (primary.status === 'fulfilled' && primary.value) return primary.value;
+  if (credited.status === 'rejected') throw credited.reason;
+  if (primary.status === 'rejected') throw primary.reason;
+  return '';
+}
+
+async function recordedPortrait(name, librarySongs, session) {
   const apple = await searchApplePortrait(name, librarySongs).catch(() => '');
   return apple || neteasePortrait(name, librarySongs, session);
+}
+
+async function verifiedPortrait(apple, fallback) {
+  const response = await fetch(apple, {
+    method: 'HEAD', headers: { 'X-Fetch-Timeout-Ms': '1600' },
+  }).catch(() => null);
+  return response?.ok ? apple : fallback;
 }
 
 export async function accountPlaylists(session) {

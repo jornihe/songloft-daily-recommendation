@@ -6,7 +6,7 @@ const publicHeaders = { 'X-Fetch-Timeout-Ms': '2200', Accept: 'text/html, applic
 export function applePortraitUrl(html) {
   const tag = html.match(/<meta\s+[^>]*property=["']og:image["'][^>]*>/i)?.[0];
   const value = tag?.match(/\bcontent=["']([^"']+)["']/i)?.[1] ?? '';
-  const artwork = value.match(/^(https:\/\/is\d+-ssl\.mzstatic\.com\/image\/thumb\/Features\d+\/v4\/[\w./%-]+)\/\d+x\d+\w*\.(?:png|jpg)$/i);
+  const artwork = value.match(/^(https:\/\/is\d+-ssl\.mzstatic\.com\/image\/thumb\/(?:Features|AMCArtistImages)\d+\/v4\/[\w./%-]+)\/\d+x\d+\w*\.(?:png|jpg)$/i);
   return artwork ? artwork[1] + '/400x400bb.jpg' : '';
 }
 
