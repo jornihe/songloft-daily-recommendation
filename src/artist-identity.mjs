@@ -9,6 +9,14 @@ const knownArtists = new Map([
   ['deanie ip', '叶德娴'],
   ['jonathan lee', '李宗盛'],
   ['lo ta-you', '罗大佑'],
+  ['chyi yu', '齐豫'],
+  ['new formosa entertainment troup', '新宝岛康乐队'],
+  ['new formosa entertainment troupe', '新宝岛康乐队'],
+  ['yisa yu', '郁可唯'],
+  ['zuoxiao zuzhou', '左小祖咒'],
+  ['ayugo huang', '黄连煜'],
+  ['黄连熤', '黄连煜'],
+  ['黃連熤', '黄连煜'],
 ]);
 const joinedCredits = new Map([
   ['张玮玮和郭龙', ['张玮玮', '郭龙']],
@@ -57,18 +65,66 @@ export function recordingSamples(librarySongs) {
 }
 
 function titleKey(title) {
-  return artistNameKey(title).replace(/[^\p{L}\p{N}]+/gu, '');
+  return artistNameKey(title)
+    .replace(/\s*\(from\s+["'“‘][^()]+["'”’]\)$/, '')
+    .replace(/[^\p{L}\p{N}]+/gu, '');
 }
 
 function albumKey(album) {
-  const label = artistNameKey(album).replace(/\s*\((?:部分曲目|台湾百佳唱片\s*\d+)\)$/, '');
+  const label = artistNameKey(album)
+    .replace(/\s*\((?:部分曲目|台湾百佳唱片\s*\d+|电影原声(?:带)?|电影配乐|original motion picture soundtrack)\)$/, '');
   return titleKey(label.replace(/\s+[–—-]\s+(?:ep|single)$/, ''));
 }
 
-export function recordingMatches(song, title, album) {
+function releaseSubtitle(album) {
+  return String(album ?? '').normalize('NFKC').split(/\s*:\s*|\s+[–—-]\s+/).at(-1);
+}
+
+function releaseWithExpandedCredit(short, expanded) {
+  const label = String(short ?? '').normalize('NFKC').match(/^([^()]+?)\s+([^()]+)$/);
+  const full = String(expanded ?? '').normalize('NFKC').match(/^([^()]+)\(([^()]+)\)$/);
+  if (!label || !full || titleKey(label[1]) !== titleKey(full[1])) return false;
+  const subtitle = titleKey(label[2]);
+  return subtitle.length >= 6 && titleKey(full[2]).endsWith(subtitle) &&
+    !/\b(?:live|remix)\b|现场|現場|混音/i.test(full[2]);
+}
+
+export function recordingMatches(song, title, album, artist, duration) {
   const expectedAlbum = albumKey(song.album);
-  return Boolean(expectedAlbum && expectedAlbum === albumKey(album) &&
-    titleKey(song.title) === titleKey(title));
+  if (!expectedAlbum || !titlesMatch(song.title, title)) return false;
+  const actualAlbum = albumKey(album);
+  if (
+    actualAlbum === expectedAlbum ||
+    (expectedAlbum.length >= 4 && expectedAlbum === albumKey(releaseSubtitle(album))) ||
+    (actualAlbum.length >= 4 && actualAlbum === albumKey(releaseSubtitle(song.album)))
+  ) return true;
+  if (durationsMatch(song.duration, duration) &&
+      (releaseWithExpandedCredit(song.album, album) || releaseWithExpandedCredit(album, song.album))) return true;
+
+  const credited = splitArtistCredit(song.artist || '').map(artistNameKey);
+  const issued = new Set(splitArtistCredit(artist || '').map(artistNameKey));
+  return credited.length >= 2 && credited.every(key => issued.has(key)) &&
+    durationsMatch(song.duration, duration);
+}
+
+export function titlesMatch(a, b) {
+  const key = titleKey(a);
+  return Boolean(key && key === titleKey(b));
+}
+
+export function durationsMatch(a, b) {
+  return a >= 30 && b >= 30 && Math.abs(a - b) <= 3;
+}
+
+export function artistFromMultipleRecordings(matches) {
+  const evidence = new Map();
+  for (const { artist, title } of matches) {
+    if (!Number.isSafeInteger(artist?.id) || artist.id <= 0) continue;
+    const entry = evidence.get(artist.id) ?? { artist, titles: new Set() };
+    entry.titles.add(titleKey(title));
+    evidence.set(artist.id, entry);
+  }
+  return uniqueArtist([...evidence.values()].filter(entry => entry.titles.size >= 2).map(entry => entry.artist));
 }
 
 export function uniqueArtist(artists) {

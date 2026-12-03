@@ -273,7 +273,7 @@ export async function artistPortraits(names: string[]) {
           // Older library rows may lack a usable provider track ID.
         }
       }
-      return { sourceId, title: song.title, album: song.album, cover: song.cover_url, sourceCover: song.source_cover_url };
+      return { sourceId, title: song.title, album: song.album, artist: song.artist, duration: song.duration, cover: song.cover_url, sourceCover: song.source_cover_url };
     });
   };
   const portraits = await Promise.all(names.map(async name => {
@@ -283,7 +283,7 @@ export async function artistPortraits(names: string[]) {
     if (cached && cached.until > Date.now()) return cached.url ? { name, url: cached.url } : null;
     const now = Date.now();
     const start = Math.max(now, nextArtistLookupAt);
-    nextArtistLookupAt = start + 350;
+    nextArtistLookupAt = start + 100;
     if (start > now) await new Promise(resolve => setTimeout(resolve, start - now));
     if (session !== active) return null;
     // Artist information is public and does not need the account's music session.

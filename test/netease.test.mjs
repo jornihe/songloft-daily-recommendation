@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { audioUrls, accountPlaylists, personalRadio, playlistTracks, readSessionCookies, searchArtistPortrait, searchSongs, verifiedAudio } from '../src/netease.mjs';
 import { voiceSongMatches } from '../src/voice-search.mjs';
-import { applePortraitUrl } from '../src/apple-portrait.mjs';
+import { applePortraitUrl, searchApplePortrait } from '../src/apple-portrait.mjs';
 import { artistCreditKey, primaryCredit, recordingMatches, recordingSamples } from '../src/artist-identity.mjs';
 
 test('save only the recognized session cookies and respect revocation', () => {
@@ -61,6 +61,18 @@ test('retains release diversity and recognizes a verified joined credit', () => 
   assert.equal(recordingMatches(library, '當愛已成往事', '滾石香港黃金十年 - 李宗盛精選'), true);
 });
 
+test('ignores soundtrack credits without conflating live or remixed recordings', () => {
+  const happy = { title: 'Happy', album: 'G I R L' };
+  assert.equal(recordingMatches(happy, 'Happy (From “Despicable Me 2”)', 'G I R L'), true);
+  assert.equal(recordingMatches(happy, 'Happy (Live)', 'G I R L'), false);
+  assert.equal(recordingMatches({ title: '船歌', album: '衣锦还乡（电影原声）' }, '船歌', '衣錦還鄉'), true);
+  assert.equal(artistCreditKey('Chyi Yu'), artistCreditKey('齊豫'));
+  const score = { title: '无言的山丘', album: '纠缠 无言的山丘音乐原著', duration: 364 };
+  assert.equal(recordingMatches(score, '無言的山丘', '糾纏 (陳昇 李正帆 無言的山丘音樂原著)', '黃品源', 364), true);
+  assert.equal(recordingMatches(score, '無言的山丘', '糾纏 (現場 無言的山丘音樂原著)', '黃品源', 364), false);
+  assert.equal(recordingMatches(score, '無言的山丘', '糾纏 (陳昇 李正帆 無言的山丘音樂原著)', '黃品源', 347), false);
+});
+
 test('a duet uses the lead artist’s verified solo releases when the joint release cannot be matched', async t => {
   t.mock.method(globalThis, 'fetch', async url => {
     if (url === 'https://music.apple.com/tw/artist/33') return new Response(artistMeta());
@@ -91,6 +103,16 @@ test('verified profiles restore Song Dongye and the primary singer of Baiyin Hot
   assert.equal(await searchArtistPortrait('张玮玮和郭龙', publicSession), solo);
 });
 
+test('uses the published Zuoxiao Zuzhou portrait for a verified duet recording', async t => {
+  const fetch = t.mock.method(globalThis, 'fetch', async () => {
+    throw new Error('verified recording already identifies the artist');
+  });
+  const library = async () => [{ title: '愛情的槍', album: '流浪日記二部曲: 家在北極村', artist: '陳昇 & 左小祖咒' }];
+  assert.equal(await searchArtistPortrait('左小祖咒', publicSession, library),
+    'https://www.chinesenewart.com/chinese-artists17/zuoxiaozuzhou.jpg');
+  assert.equal(fetch.mock.callCount(), 0);
+});
+
 test('Apple Music identifies the artist from the title, album, and credit across scripts', async t => {
   const fetch = t.mock.method(globalThis, 'fetch', async url => {
     if (url.startsWith('https://itunes.apple.com/search?')) return Response.json({ results: [
@@ -105,6 +127,51 @@ test('Apple Music identifies the artist from the title, album, and credit across
   const library = async () => [{ title: '山丘', album: '专属回忆（部分曲目）' }];
   assert.equal(await searchArtistPortrait('李宗盛', publicSession, library), appleArt + '/400x400bb.jpg');
   assert.equal(fetch.mock.callCount(), 2);
+});
+
+test('resolves a secondary artist from the official song page instead of the primary catalogue ID', async t => {
+  const officialCredits = [
+    { name: '陳昇', url: 'https://music.apple.com/tw/artist/bobby-chen/42053233' },
+    { name: '郁可唯', url: 'https://music.apple.com/tw/artist/yu/369227516' },
+  ];
+  const request = t.mock.method(globalThis, 'fetch', async url => {
+    if (url.startsWith('https://itunes.apple.com/search?')) return Response.json({ results: [
+      { artistName: '陳昇', artistId: 42053233, trackId: 544656025, trackName: '月兒幾時圓',
+        collectionName: '流浪日記二部曲: 家在北極村' },
+    ] });
+    if (url === 'https://music.apple.com/tw/song/' + encodeURIComponent('月兒幾時圓') + '/544656025') return new Response(
+      '<script type="application/ld+json">' + JSON.stringify({
+        '@type': 'MusicComposition',
+        audio: { '@type': 'MusicRecording', name: '月兒幾時圓',
+          url: 'https://music.apple.com/tw/song/recording/544656025',
+          inAlbum: { name: '流浪日記二部曲: 家在北極村' }, byArtist: officialCredits },
+      }) + '</script>');
+    if (url === 'https://music.apple.com/tw/artist/yu/369227516') return new Response(artistMeta());
+    return Response.json({ code: 200, result: {} });
+  });
+  const tracks = async () => [{ title: '月儿几时圆', album: '家在北极村', artist: '陈升 & 郁可唯' }];
+  assert.equal(await searchArtistPortrait('郁可唯', publicSession, tracks), appleArt + '/400x400bb.jpg');
+  assert.equal(request.mock.callCount(), 3);
+  officialCredits.pop();
+  assert.equal(await searchArtistPortrait('郁可唯', publicSession, tracks), '');
+});
+
+test('uses an alternate catalogue release only when two recordings identify the same artist', async t => {
+  t.mock.method(globalThis, 'fetch', async url => {
+    if (url.startsWith('https://itunes.apple.com/search?')) return Response.json({ results: [] });
+    if (url.endsWith('/cloudsearch/pc')) return Response.json({ code: 200, result: { songs: [
+      { name: '爱情的枪', ar: [{ name: '左小祖咒', id: 19 }], al: { name: '庙会之旅Ⅱ' }, dt: 383200 },
+      { name: '加格达奇的夜车', ar: [{ name: '左小祖咒', id: 19 }], al: { name: '台北' }, dt: 271900 },
+    ] } });
+    assert.match(url, /\/artist\/head\/info\/get$/);
+    return Response.json({ code: 200, data: { artist: { id: 19, avatar: 'https://p3.music.126.net/person.jpg' } } });
+  });
+  const titles = [{ title: '爱情的枪', duration: 385.17 }, { title: '加格达奇的夜车', duration: 273.91 }];
+  const tracks = titles.map(track => ({ ...track, album: '古早现场拾遗', artist: '陈升 & 左小祖咒' }));
+  assert.equal(await searchArtistPortrait('左小祖咒', publicSession, async () => tracks), 'https://p3.music.126.net/person.jpg');
+  assert.equal(await searchArtistPortrait('左小祖咒', publicSession, async () => [tracks[0]]), '');
+  assert.equal(await searchArtistPortrait('左小祖咒', publicSession, async () =>
+    [tracks[0], { ...tracks[1], duration: 290 }]), '');
 });
 
 test('Apple Music album artwork and same-credit conflicts do not supply portraits', async t => {
@@ -254,4 +321,31 @@ test('account playlists distinguish created lists from subscriptions and preserv
   assert.deepEqual((await playlistTracks(15, session)).map(song => song.id), [2, 1]);
   const tracks = await personalRadio(session);
   assert.deepEqual(tracks.map(song => [song.title, song.artist, song.duration]), [['漫游', '音乐人', 180]]);
+});
+
+test('regional redirects preserve the recording and reject ambiguous catalogue artists', async t => {
+  const candidates = [{ wrapperType: 'artist', artistName: '新歌手', artistId: 48 }];
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    if (url.startsWith('https://itunes.apple.com/search?')) {
+      const query = new URL(url).searchParams;
+      if (query.get('entity') === 'musicArtist') {
+        assert.equal(query.get('country'), 'cn');
+        return Response.json({ results: candidates });
+      }
+      return Response.json({ results: [{
+        trackId: 16, artistId: 7, artistName: '第一人 & 新歌手', trackName: '合唱曲', collectionName: '合唱集',
+      }] });
+    }
+    assert.equal(options.redirect, 'manual');
+    if (url.startsWith('https://music.apple.com/tw/song/')) {
+      return new Response(null, { status: 302, headers: { Location: '/cn' } });
+    }
+    if (url.startsWith('https://music.apple.com/cn/song/')) return new Response(null, { status: 404 });
+    assert.equal(url, 'https://music.apple.com/cn/artist/48');
+    return new Response(artistMeta());
+  });
+  const tracks = [{ title: '合唱曲', album: '合唱集', artist: '第一人 & 新歌手' }];
+  assert.equal(await searchApplePortrait('新歌手', tracks), appleArt + '/400x400bb.jpg');
+  candidates.push({ wrapperType: 'artist', artistName: '新歌手', artistId: 49 });
+  assert.equal(await searchApplePortrait('新歌手', tracks), '');
 });

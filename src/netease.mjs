@@ -1,7 +1,10 @@
 import { ecb } from '@noble/ciphers/aes.js';
 import { md5 } from '@noble/hashes/legacy.js';
 import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils.js';
-import { artistNameKey, primaryCredit, recordingMatches, recordingSamples, uniqueArtist } from './artist-identity.mjs';
+import {
+  artistFromMultipleRecordings, artistNameKey, durationsMatch, primaryCredit, recordingMatches,
+  recordingSamples, titlesMatch, uniqueArtist,
+} from './artist-identity.mjs';
 import { searchApplePortrait } from './apple-portrait.mjs';
 
 const WEB_ORIGIN = 'https://music.163.com';
@@ -147,6 +150,13 @@ const liZhiRecordings = [
   { title: '天空之城', album: '我爱南京' },
 ];
 const verifiedRecordingPortraits = new Map([
+  ['左小祖咒', {
+    url: 'https://www.chinesenewart.com/chinese-artists17/zuoxiaozuzhou.jpg',
+    recordings: [
+      { title: '爱情的枪', album: '家在北极村' },
+      { title: '加格达奇的夜车', album: '家在北极村' },
+    ],
+  }],
   ['李宗盛', {
     url: 'https://is1-ssl.mzstatic.com/image/thumb/AMCArtistImages221/v4/18/00/86/180086c6-e8a8-a0ba-9f05-35aa1b5fec2b/ami-identity-c8a9847a654b4bf6efe77f7f3acdbde1-2025-05-07T06-04-29.911Z_cropped.png/400x400bb.jpg',
     recordings: [
@@ -193,11 +203,21 @@ async function findCreditedSongs(name, librarySongs, session) {
     const data = await post('/api/cloudsearch/pc', {
       s: song.title + ' ' + (primaryCredit(name) || name), type: 1, limit: 12, offset: 0, total: true,
     }, session, [200], 1500);
-    return (Array.isArray(data.result?.songs) ? data.result.songs : []).filter(track =>
-      creditedArtist(track, name) && recordingMatches(song, track.name, track.al?.name || track.album?.name)
-    );
+    const tracks = Array.isArray(data.result?.songs) ? data.result.songs : [];
+    return tracks.flatMap(track => {
+      const artist = creditedArtist(track, name);
+      if (!artist || !titlesMatch(song.title, track.name)) return [];
+      const duration = Number(track.dt || track.duration || 0) / 1000;
+      const credit = (track.ar || track.artists || []).map(artist => artist.name).join(' & ');
+      const exact = recordingMatches(song, track.name, track.al?.name || track.album?.name, credit, duration);
+      return exact || durationsMatch(song.duration, duration) ? [{ track, artist, title: song.title, exact }] : [];
+    });
   }));
-  return results.flatMap(result => result.status === 'fulfilled' ? result.value : []);
+  const matches = results.flatMap(result => result.status === 'fulfilled' ? result.value : []);
+  const exact = matches.filter(match => match.exact);
+  if (exact.length) return exact.map(match => match.track);
+  const artist = artistFromMultipleRecordings(matches);
+  return artist ? matches.filter(match => match.artist.id === artist.id).map(match => match.track) : [];
 }
 
 async function neteasePortrait(name, librarySongs, session) {
