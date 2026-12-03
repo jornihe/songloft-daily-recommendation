@@ -18,6 +18,8 @@
 
 桌面端的首页、曲库和艺术家详情使用网易云艺人资料中的头像。遇到同名条目时，会用曲库中的歌曲核对艺人身份；合唱和客串按主艺人显示头像。
 
+已核实的艺人别名共用头像。痛仰乐队使用巡演主办方公开的合照，李志在曲库唱片匹配时使用发行平台的艺人头像。[PANDA RECORD 的痛仰乐队简介](https://panda-record.com/?p=1522) · [Apple Music 的李志艺人页](https://music.apple.com/us/artist/li-zhi/855182890)
+
 在 SongLoft 插件管理中打开「网易云音乐」，可查看网易云与 NAS 歌单、更新网易云推荐、重新扫码登录，以及通过智能音箱播放所选歌单。有多台已接管音箱时，网页点播会优先使用智能音箱插件明确选中的设备。也可为插件开启「显示在导航栏」。插件页面及其管理接口使用 SongLoft 的登录状态。接口 `GET /api/v1/jsplugin/daily-recommendation/status` 提供生成和监听状态。
 
 在登录 SongLoft 的前提下，向插件的 `/netease/login/start` 发送 POST 会取得网易云官方二维码地址，通过 `/netease/login/check` 查询扫码状态，`/netease/refresh` 可核验当天歌单。完整接口前缀为 `/api/v1/jsplugin/daily-recommendation`。当前使用网易云扫码及播放接口，连接可能受上游服务变更影响。

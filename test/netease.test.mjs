@@ -50,7 +50,6 @@ test('artist portraits use the avatar field rather than artist-page cover art', 
       { id: 14, name: '只有背景图', picUrl: 'https://p1.music.126.net/album.jpg' },
       { id: 15, name: '默认头像', img1v1Url: 'https://p4.music.126.net/hash/18686200114669622.jpg' },
       { id: 16, name: '曲库未验证', albumSize: 1, img1v1Url: 'https://p4.music.126.net/check.jpg' },
-      { id: 17, name: '痛仰乐队', img1v1Url: 'https://p3.music.126.net/band.jpg' },
     ] },
   }));
   const session = { deviceId: 'test', cookies: {} };
@@ -59,8 +58,30 @@ test('artist portraits use the avatar field rather than artist-page cover art', 
   assert.equal(await searchArtistPortrait('只有背景图', session), '');
   assert.equal(await searchArtistPortrait('默认头像', session), '');
   assert.equal(await searchArtistPortrait('曲库未验证', session), '');
-  assert.equal(await searchArtistPortrait('痛仰', session), 'https://p3.music.126.net/band.jpg');
   assert.equal(await searchArtistPortrait('未收录', session), '');
+});
+
+test('confirmed aliases resolve to the same artist portrait', async t => {
+  t.mock.method(globalThis, 'fetch', async () => Response.json({
+    code: 200, result: { artists: [
+      { id: 5, name: 'Bobby Chen', albumSize: 24, img1v1Url: 'https://p3.music.126.net/chen.jpg' },
+    ] },
+  }));
+  const session = { deviceId: 'test', cookies: {} };
+  assert.equal(await searchArtistPortrait('陳昇', session), 'https://p3.music.126.net/chen.jpg');
+  assert.equal(await searchArtistPortrait('陈升 & 刘若英', session), 'https://p3.music.126.net/chen.jpg');
+  const band = await searchArtistPortrait('痛仰', session);
+  assert.match(band, /ArtistPhoto/);
+  assert.equal(await searchArtistPortrait('Miserable Faith', session), band);
+});
+
+test('Li Zhi profile fallback requires a matching recording', async t => {
+  t.mock.method(globalThis, 'fetch', async () => Response.json({ code: 200, result: {} }));
+  const session = { deviceId: 'test', cookies: {} };
+  const disc = async () => [{ title: '黑色信封', album: '被禁忌的游戏（部分曲目）' }];
+  const unrelated = async () => [{ title: '黑色信封', album: '同名演唱人' }];
+  assert.match(await searchArtistPortrait('李志', session, disc), /mzstatic\.com/);
+  assert.equal(await searchArtistPortrait('李志', session, unrelated), '');
 });
 
 test('known songs identify the leading credited artist, even when the search is ambiguous', async t => {

@@ -134,6 +134,22 @@ function artistNameKey(name) {
   return typeof name === 'string' ? name.normalize('NFKC').trim().toLowerCase().replace(/\s+/g, ' ') : '';
 }
 
+const bobbyChenNames = new Set(['陈升', '陈昇', '陳升', '陳昇', 'bobby chen']);
+const miserableFaithNames = new Set(['痛仰', '痛仰乐队', '痛仰樂隊', '痛苦的信仰', 'miserable faith']);
+const miserableFaithPortrait = 'https://panda7.sakura.ne.jp/prhome/wp-content/uploads/2024/11/%E7%97%9B%E4%BB%B0_-ArtistPhoto-1024x683.jpg';
+const liZhiPortrait = 'https://is1-ssl.mzstatic.com/image/thumb/Features125/v4/e4/43/3c/e4433cb5-10ac-3b04-5b0e-539e2c6bf275/mzl.kinvoest.jpg/400x400bb.jpg';
+const liZhiRecordings = new Map([
+  ['被禁忌的游戏', '被禁忌的游戏'],
+  ['黑色信封', '被禁忌的游戏'],
+  ['和你在一起', '这个世界会好吗'],
+  ['天空之城', '我爱南京'],
+]);
+
+function portraitNameKey(name) {
+  const key = artistNameKey(name);
+  return bobbyChenNames.has(key) ? 'bobby chen' : key;
+}
+
 function splitArtistCredit(name) {
   return name.split(/\s*&\s*|\s+(?:feat(?:uring)?|ft)\.?\s+/i).map(part => part.trim()).filter(Boolean);
 }
@@ -148,12 +164,12 @@ export function hasArtistCredit(credit, name) {
 }
 
 function artistHasName(artist, name) {
-  const key = artistNameKey(name);
+  const key = portraitNameKey(name);
   return [
     artist?.name, artist?.trans, ...(Array.isArray(artist?.alias) ? artist.alias : []),
     ...(Array.isArray(artist?.transNames) ? artist.transNames : []),
   ].some(alias => {
-    const candidate = artistNameKey(alias);
+    const candidate = portraitNameKey(alias);
     return candidate === key ||
       (key.length >= 2 && candidate === key + '乐队') ||
       (candidate.length >= 2 && key === candidate + '乐队');
@@ -210,7 +226,20 @@ async function findCreditedSongs(name, librarySongs, session) {
 }
 
 export async function searchArtistPortrait(name, session, lookupSongs = async () => []) {
-  const matches = await findArtists(name, session);
+  const credits = splitArtistCredit(name);
+  const leadKey = portraitNameKey(credits[0]);
+  if (miserableFaithNames.has(leadKey)) return miserableFaithPortrait;
+
+  let librarySongs;
+  if (leadKey === '李志') {
+    librarySongs = await lookupSongs(name);
+    if (librarySongs.some(song => {
+      const album = liZhiRecordings.get(artistNameKey(song.title));
+      return album && artistNameKey(song.album).split('(')[0].trim() === album;
+    })) return liZhiPortrait;
+  }
+
+  const matches = await findArtists(leadKey === 'bobby chen' ? 'Bobby Chen' : name, session);
   const direct = uniqueArtist(matches);
   // A single search hit with an almost empty catalog can be a different person
   // with the same name. Confirm it against a song before displaying the avatar.
@@ -221,8 +250,7 @@ export async function searchArtistPortrait(name, session, lookupSongs = async ()
     return portraitUrl(detail.data?.artist?.avatar);
   }
 
-  const credits = splitArtistCredit(name);
-  const librarySongs = await lookupSongs(name);
+  librarySongs ??= await lookupSongs(name);
   const songs = await findCreditedSongs(name, librarySongs, session);
   const leadArtists = songs.flatMap(song => {
     const artists = song.ar || song.artists || [];
@@ -233,7 +261,7 @@ export async function searchArtistPortrait(name, session, lookupSongs = async ()
   const credited = uniqueArtist(leadArtists);
   if (!credited) {
     if (leadArtists.length || credits.length < 2) return '';
-    const lead = uniqueArtist(await findArtists(credits[0], session));
+    const lead = uniqueArtist(await findArtists(leadKey === 'bobby chen' ? 'Bobby Chen' : credits[0], session));
     return lead && !(lead.albumSize <= 1) ? portraitUrl(lead.img1v1Url) : '';
   }
   const detail = await post('/api/artist/head/info/get', { id: credited.id }, session, [200], 2500);
