@@ -40,19 +40,82 @@ test('search uses the logged-in session and normalizes song metadata', async t =
   ]);
 });
 
-test('artist portraits use the exact artist result and reject ambiguous names', async t => {
+test('artist portraits use the avatar field rather than artist-page cover art', async t => {
   t.mock.method(globalThis, 'fetch', async () => Response.json({
     code: 200, result: { artists: [
-      { name: '李宗盛演唱会', picUrl: 'https://p1.music.126.net/other.jpg' },
-      { name: '李宗盛', picUrl: 'http://p1.music.126.net/artist.jpg' },
-      { name: '同名歌手', picUrl: 'https://p1.music.126.net/a.jpg' },
-      { name: '同名歌手', picUrl: 'https://p1.music.126.net/b.jpg' },
+      { id: 9, name: '李宗盛演唱会', img1v1Url: 'https://p1.music.126.net/other.jpg' },
+      { id: 11, name: '李宗盛', picUrl: 'https://p1.music.126.net/album.jpg', img1v1Url: 'http://p1.music.126.net/artist.jpg' },
+      { id: 12, name: '同名歌手', img1v1Url: 'https://p1.music.126.net/a.jpg' },
+      { id: 13, name: '同名歌手', img1v1Url: 'https://p1.music.126.net/b.jpg' },
+      { id: 14, name: '只有背景图', picUrl: 'https://p1.music.126.net/album.jpg' },
+      { id: 15, name: '默认头像', img1v1Url: 'https://p4.music.126.net/hash/18686200114669622.jpg' },
+      { id: 16, name: '曲库未验证', albumSize: 1, img1v1Url: 'https://p4.music.126.net/check.jpg' },
+      { id: 17, name: '痛仰乐队', img1v1Url: 'https://p3.music.126.net/band.jpg' },
     ] },
   }));
   const session = { deviceId: 'test', cookies: {} };
   assert.equal(await searchArtistPortrait('李宗盛', session), 'https://p1.music.126.net/artist.jpg');
   assert.equal(await searchArtistPortrait('同名歌手', session), '');
+  assert.equal(await searchArtistPortrait('只有背景图', session), '');
+  assert.equal(await searchArtistPortrait('默认头像', session), '');
+  assert.equal(await searchArtistPortrait('曲库未验证', session), '');
+  assert.equal(await searchArtistPortrait('痛仰', session), 'https://p3.music.126.net/band.jpg');
   assert.equal(await searchArtistPortrait('未收录', session), '');
+});
+
+test('known songs identify the leading credited artist, even when the search is ambiguous', async t => {
+  t.mock.method(globalThis, 'fetch', async url => {
+    if (url.endsWith('/cloudsearch/pc')) return Response.json({
+      code: 200, result: { artists: [{ id: 20, name: 'Cody Fry' }, { id: 999, name: 'Cody Fry' }] },
+    });
+    if (url.endsWith('/v3/song/detail')) return Response.json({
+      code: 200, songs: [{
+        id: 88, name: 'Things You Said',
+        ar: [{ id: 20, name: 'Cody Fry' }, { id: 21, name: 'Abby Cates' }],
+        al: { picUrl: 'https://p3.music.126.net/album.jpg' },
+      }],
+    });
+    assert.match(url, /\/artist\/head\/info\/get$/);
+    return Response.json({ code: 200, data: {
+      artist: { avatar: 'http://p4.music.126.net/cody.jpg', cover: 'http://p4.music.126.net/album.jpg' },
+    } });
+  });
+  const session = { deviceId: 'test', cookies: {} };
+  const library = async () => [{ sourceId: 88, title: 'Things You Said' }];
+  assert.equal(await searchArtistPortrait('Cody Fry', session, library), 'https://p4.music.126.net/cody.jpg');
+  assert.equal(await searchArtistPortrait('Cody Fry Ft. Abby Cates', session, library), 'https://p4.music.126.net/cody.jpg');
+});
+
+test('a profile avatar is ignored when it is the credited song’s album image', async t => {
+  t.mock.method(globalThis, 'fetch', async url => {
+    if (url.endsWith('/cloudsearch/pc')) return Response.json({ code: 200, result: {} });
+    if (url.endsWith('/v3/song/detail')) return Response.json({ code: 200, songs: [
+      { id: 88, ar: [{ id: 20, name: 'Artist' }], al: { picUrl: 'https://p3.music.126.net/hash/album.jpg' } },
+    ] });
+    return Response.json({ code: 200, data: {
+      artist: { avatar: 'http://p4.music.126.net/hash/album.jpg?param=256y256' },
+    } });
+  });
+  const session = { deviceId: 'test', cookies: {} };
+  assert.equal(await searchArtistPortrait('Artist', session, async () => [{ sourceId: 88 }]), '');
+});
+
+test('a matching song and album cannot supply the portrait of an unrelated performer', async t => {
+  let searchCalls = 0;
+  t.mock.method(globalThis, 'fetch', async url => {
+    if (url.endsWith('/cloudsearch/pc')) {
+      searchCalls++;
+      return Response.json({ code: 200, result: searchCalls === 1 ? {} : {
+        songs: [{ name: '接口测试', ar: [{ id: 8, name: '合辑艺人' }], al: { name: '精选合辑' } }],
+      } });
+    }
+    return Response.json({ code: 200, data: { artist: {
+      name: '合辑艺人', avatar: 'https://p4.music.126.net/other.jpg',
+    } } });
+  });
+  const session = { deviceId: 'test', cookies: {} };
+  const tracks = async () => [{ title: '接口测试', album: '精选合辑' }];
+  assert.equal(await searchArtistPortrait('歌手甲', session, tracks), '');
 });
 
 test('audio selection keeps the best full stream returned for each track', async t => {

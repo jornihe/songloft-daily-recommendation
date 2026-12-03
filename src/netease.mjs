@@ -130,16 +130,118 @@ export async function searchSongs(keyword, session) {
   return trackList(data.result.songs || [], 24);
 }
 
-export async function searchArtistPortrait(name, session) {
+function artistNameKey(name) {
+  return typeof name === 'string' ? name.normalize('NFKC').trim().toLowerCase().replace(/\s+/g, ' ') : '';
+}
+
+function splitArtistCredit(name) {
+  return name.split(/\s*&\s*|\s+(?:feat(?:uring)?|ft)\.?\s+/i).map(part => part.trim()).filter(Boolean);
+}
+
+export function artistCreditKey(name) {
+  return splitArtistCredit(name).map(artistNameKey).join(' & ');
+}
+
+export function hasArtistCredit(credit, name) {
+  const key = artistCreditKey(name);
+  return artistCreditKey(credit) === key || splitArtistCredit(credit).some(part => artistNameKey(part) === key);
+}
+
+function artistHasName(artist, name) {
+  const key = artistNameKey(name);
+  return [
+    artist?.name, artist?.trans, ...(Array.isArray(artist?.alias) ? artist.alias : []),
+    ...(Array.isArray(artist?.transNames) ? artist.transNames : []),
+  ].some(alias => {
+    const candidate = artistNameKey(alias);
+    return candidate === key ||
+      (key.length >= 2 && candidate === key + '乐队') ||
+      (candidate.length >= 2 && key === candidate + '乐队');
+  });
+}
+
+async function findArtists(name, session) {
   const data = await post('/api/cloudsearch/pc', {
     s: name, type: 100, limit: 10, offset: 0, total: true,
-  }, session, [200], 4500);
-  const normalized = name.normalize('NFKC').toLowerCase();
+  }, session, [200], 2500);
   const artists = Array.isArray(data.result?.artists) ? data.result.artists : [];
-  const matches = artists.filter(artist => typeof artist?.name === 'string' &&
-    artist.name.trim().normalize('NFKC').toLowerCase() === normalized);
-  if (matches.length !== 1) return '';
-  return musicUrl(matches[0].picUrl) || musicUrl(matches[0].img1v1Url);
+  const exact = artists.filter(artist => artistNameKey(artist?.name) === artistNameKey(name));
+  return exact.length ? exact : artists.filter(artist => artistHasName(artist, name));
+}
+
+function uniqueArtist(artists) {
+  const matches = new Map(artists.filter(artist => Number.isSafeInteger(artist.id) && artist.id > 0)
+    .map(artist => [artist.id, artist]));
+  return matches.size === 1 ? matches.values().next().value : undefined;
+}
+
+function artworkKey(url) {
+  return musicUrl(url).split(/[?#]/)[0].split('/').at(-1);
+}
+
+function portraitUrl(url) {
+  const avatar = musicUrl(url);
+  return artworkKey(avatar) === '18686200114669622.jpg' ? '' : avatar;
+}
+
+async function findCreditedSongs(name, librarySongs, session) {
+  const ids = [...new Set(librarySongs.map(song => song.sourceId)
+    .filter(id => Number.isSafeInteger(id) && id > 0))].slice(0, 8);
+  if (ids.length) {
+    const detail = await post('/api/v3/song/detail', {
+      c: JSON.stringify(ids.map(id => ({ id }))),
+    }, session, [200], 2500);
+    const songs = Array.isArray(detail.songs) ? detail.songs.filter(song => ids.includes(song.id)) : [];
+    if (songs.length) return songs;
+  }
+  const results = await Promise.allSettled(librarySongs.slice(0, 2).map(async song => {
+    const data = await post('/api/cloudsearch/pc', {
+      s: song.title + ' ' + name, type: 1, limit: 12, offset: 0, total: true,
+    }, session, [200], 2500);
+    return (Array.isArray(data.result?.songs) ? data.result.songs : []).filter(track => {
+      if (artistNameKey(track.name) !== artistNameKey(song.title)) return false;
+      const album = artistNameKey(track.al?.name || track.album?.name);
+      const credits = (track.ar || track.artists || []).map(artist => artist.name).join(' & ');
+      return hasArtistCredit(credits, name) ||
+        Boolean(album && album === artistNameKey(song.album));
+    });
+  }));
+  return results.flatMap(result => result.status === 'fulfilled' ? result.value : []);
+}
+
+export async function searchArtistPortrait(name, session, lookupSongs = async () => []) {
+  const matches = await findArtists(name, session);
+  const direct = uniqueArtist(matches);
+  // A single search hit with an almost empty catalog can be a different person
+  // with the same name. Confirm it against a song before displaying the avatar.
+  if (direct && !(direct.albumSize <= 1)) {
+    const avatar = portraitUrl(direct.img1v1Url);
+    if (avatar) return avatar;
+    const detail = await post('/api/artist/head/info/get', { id: direct.id }, session, [200], 2500);
+    return portraitUrl(detail.data?.artist?.avatar);
+  }
+
+  const credits = splitArtistCredit(name);
+  const librarySongs = await lookupSongs(name);
+  const songs = await findCreditedSongs(name, librarySongs, session);
+  const leadArtists = songs.flatMap(song => {
+    const artists = song.ar || song.artists || [];
+    if (credits.length > 1) return artists[0] ? [artists[0]] : [];
+    const named = artists.find(artist => artistHasName(artist, name));
+    return named ? [named] : artists.length === 1 ? artists : [];
+  });
+  const credited = uniqueArtist(leadArtists);
+  if (!credited) {
+    if (leadArtists.length || credits.length < 2) return '';
+    const lead = uniqueArtist(await findArtists(credits[0], session));
+    return lead && !(lead.albumSize <= 1) ? portraitUrl(lead.img1v1Url) : '';
+  }
+  const detail = await post('/api/artist/head/info/get', { id: credited.id }, session, [200], 2500);
+  const profile = detail.data?.artist;
+  if (!artistHasName(credited, credits[0]) && !artistHasName(profile, credits[0])) return '';
+  const avatar = portraitUrl(profile?.avatar);
+  const albumCovers = songs.map(song => artworkKey(song.al?.picUrl || song.album?.picUrl));
+  return avatar && !albumCovers.includes(artworkKey(avatar)) ? avatar : '';
 }
 
 export async function accountPlaylists(session) {

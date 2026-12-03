@@ -1,5 +1,5 @@
 import { audioUrls, beginLogin, checkLogin, createDeviceId, dailySongs, NeteaseError,
-  accountPlaylists, personalRadio, playlistTracks, searchArtistPortrait, searchSongs } from './netease.mjs';
+  accountPlaylists, artistCreditKey, hasArtistCredit, personalRadio, playlistTracks, searchArtistPortrait, searchSongs } from './netease.mjs';
 import { recommendationDay } from './selection.mjs';
 import { voiceSongMatches } from './voice-search.mjs';
 
@@ -36,6 +36,9 @@ type RadioSong = Awaited<ReturnType<typeof personalRadio>>[number];
 let radioQueue: { song: RadioSong; stream: Stream }[] = [];
 let radioRecent: number[] = [];
 let radioLoad: Promise<void> | undefined;
+let portraitSession: Session | undefined;
+const artistAvatarCache = new Map<string, { url: string; until: number }>();
+let nextArtistLookupAt = 0;
 
 async function load<T>(key: string): Promise<T | undefined> {
   const value = await songloft.storage.get(key);
@@ -234,12 +237,49 @@ export async function searchCloud(keyword: string) {
 
 export async function artistPortraits(names: string[]) {
   const active = requireSession();
-  const results = await Promise.allSettled(names.map(async name => ({
-    name,
-    url: await searchArtistPortrait(name, { ...active, cookies: { ...active.cookies } }),
-  })));
+  if (portraitSession !== active) {
+    artistAvatarCache.clear();
+    portraitSession = active;
+  }
+  const lookupSongs = async (name: string) => {
+    const songs = await songloft.songs.search(name);
+    return songs.filter(song => song.title && hasArtistCredit(song.artist || '', name)).map(song => {
+      let sourceId: number | undefined;
+      if (song.plugin_entry_path === 'daily-recommendation' && song.source_data) {
+        try {
+          sourceId = Number(JSON.parse(song.source_data)?.id);
+        } catch {
+          // Older library rows may lack a usable provider track ID.
+        }
+      }
+      return { sourceId, title: song.title, album: song.album };
+    });
+  };
+  const portraits: { name: string; url: string }[] = [];
+  for (const name of names) {
+    if (session !== active) break;
+    const key = artistCreditKey(name);
+    const cached = artistAvatarCache.get(key);
+    if (cached && cached.until > Date.now()) {
+      portraits.push({ name, url: cached.url });
+      continue;
+    }
+    const now = Date.now();
+    const start = Math.max(now, nextArtistLookupAt);
+    nextArtistLookupAt = start + 350;
+    if (start > now) await new Promise(resolve => setTimeout(resolve, start - now));
+    if (session !== active) break;
+    // Artist information is public and does not need the account's music session.
+    const url = await searchArtistPortrait(name, { deviceId: active.deviceId, cookies: {} }, lookupSongs)
+      .catch(() => '');
+    if (session !== active) break;
+    if (!url) continue;
+    if (artistAvatarCache.size >= 256) artistAvatarCache.delete(artistAvatarCache.keys().next().value!);
+    artistAvatarCache.set(key, { url, until: Date.now() + 3600000 });
+    portraits.push({ name, url });
+  }
   if (session !== active) throw new NeteaseError('login_required');
-  return results.flatMap(result => result.status === 'fulfilled' && result.value.url ? [result.value] : []);
+  return portraits;
 }
 
 export async function listCloudPlaylists(force = false) {
