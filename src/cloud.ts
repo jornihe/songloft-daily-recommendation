@@ -1,5 +1,6 @@
 import { audioUrls, beginLogin, checkLogin, createDeviceId, dailySongs, NeteaseError,
-  accountPlaylists, artistCreditKey, hasArtistCredit, personalRadio, playlistTracks, searchArtistPortrait, searchSongs } from './netease.mjs';
+  accountPlaylists, personalRadio, playlistTracks, searchArtistPortrait, searchSongs } from './netease.mjs';
+import { artistCreditKey, hasArtistCredit } from './artist-identity.mjs';
 import { recommendationDay } from './selection.mjs';
 import { voiceSongMatches } from './voice-search.mjs';
 
@@ -252,34 +253,29 @@ export async function artistPortraits(names: string[]) {
           // Older library rows may lack a usable provider track ID.
         }
       }
-      return { sourceId, title: song.title, album: song.album };
+      return { sourceId, title: song.title, album: song.album, cover: song.cover_url, sourceCover: song.source_cover_url };
     });
   };
-  const portraits: { name: string; url: string }[] = [];
-  for (const name of names) {
-    if (session !== active) break;
+  const portraits = await Promise.all(names.map(async name => {
+    if (session !== active) return null;
     const key = artistCreditKey(name);
     const cached = artistAvatarCache.get(key);
-    if (cached && cached.until > Date.now()) {
-      portraits.push({ name, url: cached.url });
-      continue;
-    }
+    if (cached && cached.until > Date.now()) return cached.url ? { name, url: cached.url } : null;
     const now = Date.now();
     const start = Math.max(now, nextArtistLookupAt);
     nextArtistLookupAt = start + 350;
     if (start > now) await new Promise(resolve => setTimeout(resolve, start - now));
-    if (session !== active) break;
+    if (session !== active) return null;
     // Artist information is public and does not need the account's music session.
     const url = await searchArtistPortrait(name, { deviceId: active.deviceId, cookies: {} }, lookupSongs)
-      .catch(() => '');
-    if (session !== active) break;
-    if (!url) continue;
+      .catch(() => undefined);
+    if (session !== active || url === undefined) return null;
     if (artistAvatarCache.size >= 256) artistAvatarCache.delete(artistAvatarCache.keys().next().value!);
-    artistAvatarCache.set(key, { url, until: Date.now() + 3600000 });
-    portraits.push({ name, url });
-  }
+    artistAvatarCache.set(key, { url, until: Date.now() + (url ? 3600000 : 15000) });
+    return url ? { name, url } : null;
+  }));
   if (session !== active) throw new NeteaseError('login_required');
-  return portraits;
+  return portraits.filter(portrait => portrait !== null);
 }
 
 export async function listCloudPlaylists(force = false) {

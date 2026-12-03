@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { audioUrls, accountPlaylists, personalRadio, playlistTracks, readSessionCookies, searchArtistPortrait, searchSongs, verifiedAudio } from '../src/netease.mjs';
 import { voiceSongMatches } from '../src/voice-search.mjs';
+import { applePortraitUrl } from '../src/apple-portrait.mjs';
 
 test('save only the recognized session cookies and respect revocation', () => {
   const headers = new Headers();
@@ -40,55 +41,67 @@ test('search uses the logged-in session and normalizes song metadata', async t =
   ]);
 });
 
-test('artist portraits use the avatar field rather than artist-page cover art', async t => {
-  t.mock.method(globalThis, 'fetch', async () => Response.json({
-    code: 200, result: { artists: [
-      { id: 9, name: '李宗盛演唱会', img1v1Url: 'https://p1.music.126.net/other.jpg' },
-      { id: 11, name: '李宗盛', picUrl: 'https://p1.music.126.net/album.jpg', img1v1Url: 'http://p1.music.126.net/artist.jpg' },
-      { id: 12, name: '同名歌手', img1v1Url: 'https://p1.music.126.net/a.jpg' },
-      { id: 13, name: '同名歌手', img1v1Url: 'https://p1.music.126.net/b.jpg' },
-      { id: 14, name: '只有背景图', picUrl: 'https://p1.music.126.net/album.jpg' },
-      { id: 15, name: '默认头像', img1v1Url: 'https://p4.music.126.net/hash/18686200114669622.jpg' },
-      { id: 16, name: '曲库未验证', albumSize: 1, img1v1Url: 'https://p4.music.126.net/check.jpg' },
-    ] },
-  }));
-  const session = { deviceId: 'test', cookies: {} };
-  assert.equal(await searchArtistPortrait('李宗盛', session), 'https://p1.music.126.net/artist.jpg');
-  assert.equal(await searchArtistPortrait('同名歌手', session), '');
-  assert.equal(await searchArtistPortrait('只有背景图', session), '');
-  assert.equal(await searchArtistPortrait('默认头像', session), '');
-  assert.equal(await searchArtistPortrait('曲库未验证', session), '');
-  assert.equal(await searchArtistPortrait('未收录', session), '');
+const publicSession = { deviceId: 'test', cookies: {} };
+const appleArt = 'https://is1-ssl.mzstatic.com/image/thumb/Features126/v4/a/b/c/profile.jpg';
+const artistMeta = (url = appleArt + '/1200x630cw.png') => '<meta property="og:image" content="' + url + '">';
+
+test('Apple Music identifies the artist from the title, album, and credit across scripts', async t => {
+  const fetch = t.mock.method(globalThis, 'fetch', async url => {
+    if (url.startsWith('https://itunes.apple.com/search?')) return Response.json({ results: [
+      { artistId: 9, artistName: '李宗盛', trackName: '山丘', collectionName: '同名合輯' },
+      { artistId: 10, artistName: '其他歌手', trackName: '山丘', collectionName: '專屬回憶' },
+      { artistId: 11, artistName: '李宗盛', trackName: '山丘', collectionName: '專屬回憶',
+        artistViewUrl: 'https://music.apple.com/tw/artist/jonathan-lee/11?uo=4' },
+    ] });
+    assert.equal(url, 'https://music.apple.com/tw/artist/jonathan-lee/11');
+    return new Response(artistMeta());
+  });
+  const library = async () => [{ title: '山丘', album: '专属回忆（部分曲目）' }];
+  assert.equal(await searchArtistPortrait('李宗盛', publicSession, library), appleArt + '/400x400bb.jpg');
+  assert.equal(fetch.mock.callCount(), 2);
 });
 
-test('confirmed aliases resolve to the same artist portrait', async t => {
-  t.mock.method(globalThis, 'fetch', async () => Response.json({
-    code: 200, result: { artists: [
-      { id: 5, name: 'Bobby Chen', albumSize: 24, img1v1Url: 'https://p3.music.126.net/chen.jpg' },
-    ] },
-  }));
-  const session = { deviceId: 'test', cookies: {} };
-  assert.equal(await searchArtistPortrait('陳昇', session), 'https://p3.music.126.net/chen.jpg');
-  assert.equal(await searchArtistPortrait('陈升 & 刘若英', session), 'https://p3.music.126.net/chen.jpg');
-  const band = await searchArtistPortrait('痛仰', session);
+test('Apple Music album artwork and same-credit conflicts do not supply portraits', async t => {
+  const fetch = t.mock.method(globalThis, 'fetch', async url => {
+    if (url.startsWith('https://itunes.apple.com/search?')) return Response.json({ results: [
+      { artistId: 9, artistName: '同名艺人', trackName: '山丘', collectionName: '精选' },
+      { artistId: 10, artistName: '同名艺人', trackName: '山丘', collectionName: '精选' },
+    ] });
+    assert.match(url, /interfacepc\.music\.163\.com\/eapi\/cloudsearch\/pc/);
+    return Response.json({ code: 200, result: {} });
+  });
+  const lookup = async () => [{ title: '山丘', album: '精选' }];
+  assert.equal(await searchArtistPortrait('同名艺人', publicSession, lookup), '');
+  assert.equal(fetch.mock.callCount(), 2);
+  assert.equal(applePortraitUrl(artistMeta(appleArt.replace('Features126', 'Music126') + '/400x400bb.jpg')), '');
+});
+
+test('confirmed Bobby Chen aliases prefer Apple Music and use the verified Spotify portrait if it is unavailable', async t => {
+  let appleAvailable = true;
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    assert.match(url, /mzstatic\.com\/image\/thumb\/Features126\/.*\/mzl\.cggrafor\.jpg\/400x400bb\.jpg$/);
+    assert.equal(options.method, 'HEAD');
+    return new Response(null, { status: appleAvailable ? 200 : 503 });
+  });
+  assert.match(await searchArtistPortrait('陳昇', publicSession), /mzstatic\.com\/.*mzl\.cggrafor\.jpg/);
+  appleAvailable = false;
+  assert.match(await searchArtistPortrait('陈升 & 刘若英', publicSession), /spotifycdn\.com/);
+  const band = await searchArtistPortrait('痛仰', publicSession);
   assert.match(band, /ArtistPhoto/);
-  assert.equal(await searchArtistPortrait('Miserable Faith', session), band);
+  assert.equal(await searchArtistPortrait('Miserable Faith', publicSession), band);
 });
 
 test('Li Zhi profile fallback requires a matching recording', async t => {
   t.mock.method(globalThis, 'fetch', async () => Response.json({ code: 200, result: {} }));
-  const session = { deviceId: 'test', cookies: {} };
   const disc = async () => [{ title: '黑色信封', album: '被禁忌的游戏（部分曲目）' }];
   const unrelated = async () => [{ title: '黑色信封', album: '同名演唱人' }];
-  assert.match(await searchArtistPortrait('李志', session, disc), /mzstatic\.com/);
-  assert.equal(await searchArtistPortrait('李志', session, unrelated), '');
+  assert.match(await searchArtistPortrait('李志', publicSession, disc), /mzstatic\.com/);
+  assert.equal(await searchArtistPortrait('李志', publicSession, unrelated), '');
 });
 
-test('known songs identify the leading credited artist, even when the search is ambiguous', async t => {
-  t.mock.method(globalThis, 'fetch', async url => {
-    if (url.endsWith('/cloudsearch/pc')) return Response.json({
-      code: 200, result: { artists: [{ id: 20, name: 'Cody Fry' }, { id: 999, name: 'Cody Fry' }] },
-    });
+test('a verified recording supplies the leading artist profile and rejects stock or album art', async t => {
+  let image = 'http://p4.music.126.net/cody.jpg';
+  const fetch = t.mock.method(globalThis, 'fetch', async url => {
     if (url.endsWith('/v3/song/detail')) return Response.json({
       code: 200, songs: [{
         id: 88, name: 'Things You Said',
@@ -98,45 +111,30 @@ test('known songs identify the leading credited artist, even when the search is 
     });
     assert.match(url, /\/artist\/head\/info\/get$/);
     return Response.json({ code: 200, data: {
-      artist: { avatar: 'http://p4.music.126.net/cody.jpg', cover: 'http://p4.music.126.net/album.jpg' },
+      artist: { id: 20, avatar: image, cover: 'http://p4.music.126.net/cover.jpg' },
     } });
   });
-  const session = { deviceId: 'test', cookies: {} };
   const library = async () => [{ sourceId: 88, title: 'Things You Said' }];
-  assert.equal(await searchArtistPortrait('Cody Fry', session, library), 'https://p4.music.126.net/cody.jpg');
-  assert.equal(await searchArtistPortrait('Cody Fry Ft. Abby Cates', session, library), 'https://p4.music.126.net/cody.jpg');
+  assert.equal(await searchArtistPortrait('Cody Fry Ft. Abby Cates', publicSession, library), 'https://p4.music.126.net/cody.jpg');
+  for (const filename of ['album.jpg?param=256y256', '18686200114669622.jpg', '5639395138885805.png']) {
+    image = 'https://p4.music.126.net/hash/' + filename;
+    assert.equal(await searchArtistPortrait('Cody Fry', publicSession, library), '');
+  }
+  assert.equal(await searchArtistPortrait('Cody Fry', publicSession), '');
+  assert.equal(fetch.mock.callCount(), 8);
 });
 
-test('a profile avatar is ignored when it is the credited song’s album image', async t => {
+test('a matching title alone or a matching release by a different performer is rejected', async t => {
   t.mock.method(globalThis, 'fetch', async url => {
-    if (url.endsWith('/cloudsearch/pc')) return Response.json({ code: 200, result: {} });
-    if (url.endsWith('/v3/song/detail')) return Response.json({ code: 200, songs: [
-      { id: 88, ar: [{ id: 20, name: 'Artist' }], al: { picUrl: 'https://p3.music.126.net/hash/album.jpg' } },
-    ] });
-    return Response.json({ code: 200, data: {
-      artist: { avatar: 'http://p4.music.126.net/hash/album.jpg?param=256y256' },
-    } });
+    if (url.startsWith('https://itunes.apple.com/search?')) return Response.json({ results: [] });
+    assert.match(url, /\/cloudsearch\/pc$/);
+    return Response.json({ code: 200, result: { songs: [
+      { name: '接口测试', ar: [{ id: 8, name: '合辑艺人' }], al: { name: '精选合辑' } },
+      { name: '接口测试', ar: [{ id: 11, name: '歌手甲' }], al: { name: '另一张唱片' } },
+    ] } });
   });
-  const session = { deviceId: 'test', cookies: {} };
-  assert.equal(await searchArtistPortrait('Artist', session, async () => [{ sourceId: 88 }]), '');
-});
-
-test('a matching song and album cannot supply the portrait of an unrelated performer', async t => {
-  let searchCalls = 0;
-  t.mock.method(globalThis, 'fetch', async url => {
-    if (url.endsWith('/cloudsearch/pc')) {
-      searchCalls++;
-      return Response.json({ code: 200, result: searchCalls === 1 ? {} : {
-        songs: [{ name: '接口测试', ar: [{ id: 8, name: '合辑艺人' }], al: { name: '精选合辑' } }],
-      } });
-    }
-    return Response.json({ code: 200, data: { artist: {
-      name: '合辑艺人', avatar: 'https://p4.music.126.net/other.jpg',
-    } } });
-  });
-  const session = { deviceId: 'test', cookies: {} };
   const tracks = async () => [{ title: '接口测试', album: '精选合辑' }];
-  assert.equal(await searchArtistPortrait('歌手甲', session, tracks), '');
+  assert.equal(await searchArtistPortrait('歌手甲', publicSession, tracks), '');
 });
 
 test('audio selection keeps the best full stream returned for each track', async t => {

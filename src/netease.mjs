@@ -1,6 +1,8 @@
 import { ecb } from '@noble/ciphers/aes.js';
 import { md5 } from '@noble/hashes/legacy.js';
 import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils.js';
+import { artistNameKey, primaryCredit, recordingMatches, recordingSamples, uniqueArtist } from './artist-identity.mjs';
+import { searchApplePortrait } from './apple-portrait.mjs';
 
 const WEB_ORIGIN = 'https://music.163.com';
 const API_ORIGIN = 'https://interfacepc.music.163.com';
@@ -130,74 +132,30 @@ export async function searchSongs(keyword, session) {
   return trackList(data.result.songs || [], 24);
 }
 
-function artistNameKey(name) {
-  return typeof name === 'string' ? name.normalize('NFKC').trim().toLowerCase().replace(/\s+/g, ' ') : '';
-}
-
-const bobbyChenNames = new Set(['陈升', '陈昇', '陳升', '陳昇', 'bobby chen']);
-const miserableFaithNames = new Set(['痛仰', '痛仰乐队', '痛仰樂隊', '痛苦的信仰', 'miserable faith']);
+const miserableFaithNames = new Set(['痛仰', '痛仰乐队', '痛苦的信仰', 'miserable faith']);
 const miserableFaithPortrait = 'https://panda7.sakura.ne.jp/prhome/wp-content/uploads/2024/11/%E7%97%9B%E4%BB%B0_-ArtistPhoto-1024x683.jpg';
+const bobbyChenApplePortrait = 'https://is1-ssl.mzstatic.com/image/thumb/Features126/v4/49/8f/0e/498f0e9a-43e4-caed-7d09-b5ff9c4e4ce8/mzl.cggrafor.jpg/400x400bb.jpg';
+const bobbyChenSpotifyPortrait = 'https://image-cdn-fa.spotifycdn.com/image/ab67616100005174bfbfc8d2eb9d49de7e779823';
 const liZhiPortrait = 'https://is1-ssl.mzstatic.com/image/thumb/Features125/v4/e4/43/3c/e4433cb5-10ac-3b04-5b0e-539e2c6bf275/mzl.kinvoest.jpg/400x400bb.jpg';
-const liZhiRecordings = new Map([
-  ['被禁忌的游戏', '被禁忌的游戏'],
-  ['黑色信封', '被禁忌的游戏'],
-  ['和你在一起', '这个世界会好吗'],
-  ['天空之城', '我爱南京'],
-]);
-
-function portraitNameKey(name) {
-  const key = artistNameKey(name);
-  return bobbyChenNames.has(key) ? 'bobby chen' : key;
-}
-
-function splitArtistCredit(name) {
-  return name.split(/\s*&\s*|\s+(?:feat(?:uring)?|ft)\.?\s+/i).map(part => part.trim()).filter(Boolean);
-}
-
-export function artistCreditKey(name) {
-  return splitArtistCredit(name).map(artistNameKey).join(' & ');
-}
-
-export function hasArtistCredit(credit, name) {
-  const key = artistCreditKey(name);
-  return artistCreditKey(credit) === key || splitArtistCredit(credit).some(part => artistNameKey(part) === key);
-}
-
-function artistHasName(artist, name) {
-  const key = portraitNameKey(name);
-  return [
-    artist?.name, artist?.trans, ...(Array.isArray(artist?.alias) ? artist.alias : []),
-    ...(Array.isArray(artist?.transNames) ? artist.transNames : []),
-  ].some(alias => {
-    const candidate = portraitNameKey(alias);
-    return candidate === key ||
-      (key.length >= 2 && candidate === key + '乐队') ||
-      (candidate.length >= 2 && key === candidate + '乐队');
-  });
-}
-
-async function findArtists(name, session) {
-  const data = await post('/api/cloudsearch/pc', {
-    s: name, type: 100, limit: 10, offset: 0, total: true,
-  }, session, [200], 2500);
-  const artists = Array.isArray(data.result?.artists) ? data.result.artists : [];
-  const exact = artists.filter(artist => artistNameKey(artist?.name) === artistNameKey(name));
-  return exact.length ? exact : artists.filter(artist => artistHasName(artist, name));
-}
-
-function uniqueArtist(artists) {
-  const matches = new Map(artists.filter(artist => Number.isSafeInteger(artist.id) && artist.id > 0)
-    .map(artist => [artist.id, artist]));
-  return matches.size === 1 ? matches.values().next().value : undefined;
-}
+const liZhiRecordings = [
+  { title: '被禁忌的游戏', album: '被禁忌的游戏' },
+  { title: '黑色信封', album: '被禁忌的游戏' },
+  { title: '和你在一起', album: '这个世界会好吗' },
+  { title: '天空之城', album: '我爱南京' },
+];
+const stockPortraits = new Set(['18686200114669622', '5639395138885805']);
 
 function artworkKey(url) {
-  return musicUrl(url).split(/[?#]/)[0].split('/').at(-1);
+  return musicUrl(url).split(/[?#]/)[0].split('/').at(-1)?.replace(/\.[a-z0-9]+$/i, '');
 }
 
-function portraitUrl(url) {
-  const avatar = musicUrl(url);
-  return artworkKey(avatar) === '18686200114669622.jpg' ? '' : avatar;
+function creditedArtist(track, name) {
+  const artists = track.ar || track.artists || [];
+  const key = artistNameKey(name);
+  const exact = artists.find(artist => artistNameKey(artist.name) === key);
+  if (exact) return exact;
+  const lead = primaryCredit(name);
+  if (lead !== name && artistNameKey(artists[0]?.name) === artistNameKey(lead)) return artists[0];
 }
 
 async function findCreditedSongs(name, librarySongs, session) {
@@ -206,70 +164,57 @@ async function findCreditedSongs(name, librarySongs, session) {
   if (ids.length) {
     const detail = await post('/api/v3/song/detail', {
       c: JSON.stringify(ids.map(id => ({ id }))),
-    }, session, [200], 2500);
-    const songs = Array.isArray(detail.songs) ? detail.songs.filter(song => ids.includes(song.id)) : [];
+    }, session, [200], 1500).catch(() => ({}));
+    const songs = (Array.isArray(detail.songs) ? detail.songs : [])
+      .filter(song => ids.includes(song.id) && creditedArtist(song, name));
     if (songs.length) return songs;
   }
-  const results = await Promise.allSettled(librarySongs.slice(0, 2).map(async song => {
+  const results = await Promise.allSettled(recordingSamples(librarySongs).map(async song => {
     const data = await post('/api/cloudsearch/pc', {
-      s: song.title + ' ' + name, type: 1, limit: 12, offset: 0, total: true,
-    }, session, [200], 2500);
-    return (Array.isArray(data.result?.songs) ? data.result.songs : []).filter(track => {
-      if (artistNameKey(track.name) !== artistNameKey(song.title)) return false;
-      const album = artistNameKey(track.al?.name || track.album?.name);
-      const credits = (track.ar || track.artists || []).map(artist => artist.name).join(' & ');
-      return hasArtistCredit(credits, name) ||
-        Boolean(album && album === artistNameKey(song.album));
-    });
+      s: song.title + ' ' + (primaryCredit(name) || name), type: 1, limit: 12, offset: 0, total: true,
+    }, session, [200], 1500);
+    return (Array.isArray(data.result?.songs) ? data.result.songs : []).filter(track =>
+      creditedArtist(track, name) && recordingMatches(song, track.name, track.al?.name || track.album?.name)
+    );
   }));
   return results.flatMap(result => result.status === 'fulfilled' ? result.value : []);
 }
 
+async function neteasePortrait(name, librarySongs, session) {
+  const songs = await findCreditedSongs(name, librarySongs, session);
+  const artist = uniqueArtist(songs.map(song => creditedArtist(song, name)));
+  if (!artist) return '';
+  const detail = await post('/api/artist/head/info/get', { id: artist.id }, session, [200], 1500);
+  const profile = detail.data?.artist;
+  if (profile?.id != null && Number(profile.id) !== artist.id) return '';
+  const avatar = musicUrl(profile?.avatar);
+  const key = artworkKey(avatar);
+  if (!key || stockPortraits.has(key)) return '';
+  const covers = [
+    ...songs.map(song => song.al?.picUrl || song.album?.picUrl),
+    ...librarySongs.flatMap(song => [song.cover, song.sourceCover]),
+  ];
+  return covers.some(cover => artworkKey(cover) === key) ? '' : avatar;
+}
+
 export async function searchArtistPortrait(name, session, lookupSongs = async () => []) {
-  const credits = splitArtistCredit(name);
-  const leadKey = portraitNameKey(credits[0]);
+  const leadKey = artistNameKey(primaryCredit(name));
+  if (!leadKey) return '';
+  if (leadKey === 'bobby chen') {
+    const apple = await fetch(bobbyChenApplePortrait, {
+      method: 'HEAD', headers: { 'X-Fetch-Timeout-Ms': '1600' },
+    }).catch(() => null);
+    return apple?.ok ? bobbyChenApplePortrait : bobbyChenSpotifyPortrait;
+  }
   if (miserableFaithNames.has(leadKey)) return miserableFaithPortrait;
 
-  let librarySongs;
-  if (leadKey === '李志') {
-    librarySongs = await lookupSongs(name);
-    if (librarySongs.some(song => {
-      const album = liZhiRecordings.get(artistNameKey(song.title));
-      return album && artistNameKey(song.album).split('(')[0].trim() === album;
-    })) return liZhiPortrait;
-  }
+  const librarySongs = await lookupSongs(name);
+  if (leadKey === '李志' && librarySongs.some(song =>
+    liZhiRecordings.some(reference => recordingMatches(reference, song.title, song.album))
+  )) return liZhiPortrait;
 
-  const matches = await findArtists(leadKey === 'bobby chen' ? 'Bobby Chen' : name, session);
-  const direct = uniqueArtist(matches);
-  // A single search hit with an almost empty catalog can be a different person
-  // with the same name. Confirm it against a song before displaying the avatar.
-  if (direct && !(direct.albumSize <= 1)) {
-    const avatar = portraitUrl(direct.img1v1Url);
-    if (avatar) return avatar;
-    const detail = await post('/api/artist/head/info/get', { id: direct.id }, session, [200], 2500);
-    return portraitUrl(detail.data?.artist?.avatar);
-  }
-
-  librarySongs ??= await lookupSongs(name);
-  const songs = await findCreditedSongs(name, librarySongs, session);
-  const leadArtists = songs.flatMap(song => {
-    const artists = song.ar || song.artists || [];
-    if (credits.length > 1) return artists[0] ? [artists[0]] : [];
-    const named = artists.find(artist => artistHasName(artist, name));
-    return named ? [named] : artists.length === 1 ? artists : [];
-  });
-  const credited = uniqueArtist(leadArtists);
-  if (!credited) {
-    if (leadArtists.length || credits.length < 2) return '';
-    const lead = uniqueArtist(await findArtists(leadKey === 'bobby chen' ? 'Bobby Chen' : credits[0], session));
-    return lead && !(lead.albumSize <= 1) ? portraitUrl(lead.img1v1Url) : '';
-  }
-  const detail = await post('/api/artist/head/info/get', { id: credited.id }, session, [200], 2500);
-  const profile = detail.data?.artist;
-  if (!artistHasName(credited, credits[0]) && !artistHasName(profile, credits[0])) return '';
-  const avatar = portraitUrl(profile?.avatar);
-  const albumCovers = songs.map(song => artworkKey(song.al?.picUrl || song.album?.picUrl));
-  return avatar && !albumCovers.includes(artworkKey(avatar)) ? avatar : '';
+  const apple = await searchApplePortrait(name, librarySongs).catch(() => '');
+  return apple || neteasePortrait(name, librarySongs, session);
 }
 
 export async function accountPlaylists(session) {
