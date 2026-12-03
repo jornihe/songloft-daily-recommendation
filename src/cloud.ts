@@ -291,7 +291,7 @@ export async function artistPortraits(names: string[]) {
       .catch(() => undefined);
     if (session !== active || url === undefined) return null;
     if (artistAvatarCache.size >= 256) artistAvatarCache.delete(artistAvatarCache.keys().next().value!);
-    artistAvatarCache.set(key, { url, until: Date.now() + (url ? 3600000 : 15000) });
+    artistAvatarCache.set(key, { url, until: Date.now() + (url ? 3600000 : 5000) });
     return url ? { name, url } : null;
   }));
   if (session !== active) throw new NeteaseError('login_required');

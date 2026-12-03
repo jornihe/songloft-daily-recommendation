@@ -4,7 +4,7 @@ import {
 } from './artist-identity.mjs';
 
 const appleMusic = 'https://music.apple.com';
-const publicHeaders = { 'X-Fetch-Timeout-Ms': '2200', Accept: 'text/html, application/json' };
+const publicHeaders = { 'X-Fetch-Timeout-Ms': '2200', Accept: 'application/json' };
 const pageOptions = {
   redirect: 'manual',
   headers: { Accept: 'text/html', 'X-Fetch-Timeout-Ms': '3000', 'X-Fetch-No-Redirect': '1' },
