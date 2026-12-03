@@ -24,6 +24,8 @@
 
 曲库中《家在北极村》的合唱署名可关联左小祖咒的黑白肖像。[Chinese New Art 的左小祖咒资料页](https://www.chinesenewart.com/chinese-artists17/zuoxiaozuzhou.htm)
 
+Apple Music 的艺人页缺少肖像时，可通过 MusicBrainz 核对同一录音、发行版本和艺人编号，再使用对应 Spotify 艺人页的肖像。黄品源的编号已通过《无言的山丘》的发行记录核实。[Apple Music 的黄品源艺人页](https://music.apple.com/cn/artist/152329909) · [Spotify 的《无言的山丘》](https://open.spotify.com/track/0pVkrCXb8XJ2AU7UN0tIO4)
+
 在 SongLoft 插件管理中打开「网易云音乐」，可查看网易云与 NAS 歌单、更新网易云推荐、重新扫码登录，以及通过智能音箱播放所选歌单。有多台已接管音箱时，网页点播会优先使用智能音箱插件明确选中的设备。也可为插件开启「显示在导航栏」。插件页面及其管理接口使用 SongLoft 的登录状态。接口 `GET /api/v1/jsplugin/daily-recommendation/status` 提供生成和监听状态。
 
 在登录 SongLoft 的前提下，向插件的 `/netease/login/start` 发送 POST 会取得网易云官方二维码地址，通过 `/netease/login/check` 查询扫码状态，`/netease/refresh` 可核验当天歌单。完整接口前缀为 `/api/v1/jsplugin/daily-recommendation`。当前使用网易云扫码及播放接口，连接可能受上游服务变更影响。

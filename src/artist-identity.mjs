@@ -72,7 +72,7 @@ function titleKey(title) {
 
 function albumKey(album) {
   const label = artistNameKey(album)
-    .replace(/\s*\((?:部分曲目|台湾百佳唱片\s*\d+|电影原声(?:带)?|电影配乐|original motion picture soundtrack)\)$/, '');
+    .replace(/\s*\((?:部分曲目|台湾百佳唱片\s*\d+|\d+\s*年(?:精装)?(?:绝选|精选)|电影原声(?:带)?|电影配乐|original motion picture soundtrack)\)$/, '');
   return titleKey(label.replace(/\s+[–—-]\s+(?:ep|single)$/, ''));
 }
 

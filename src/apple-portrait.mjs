@@ -2,6 +2,7 @@ import {
   artistFromMultipleRecordings, artistNameKey, durationsMatch, hasArtistCredit, primaryCredit,
   recordingMatches, recordingSamples, titlesMatch, uniqueArtist,
 } from './artist-identity.mjs';
+import { findSpotifyPortrait } from './spotify-portrait.mjs';
 
 const appleMusic = 'https://music.apple.com';
 const publicHeaders = { 'X-Fetch-Timeout-Ms': '2200', Accept: 'application/json' };
@@ -69,7 +70,7 @@ export async function searchApplePortrait(name, librarySongs) {
   const matched = fulfilledValues(lookups);
   const exact = matched.filter(item => item.exact);
   const direct = exact.filter(item => item.direct).map(appleArtist);
-  if (direct.length) return artistPhoto(uniqueArtist(direct));
+  if (direct.length) return directArtistPhoto(uniqueArtist(direct), matched, lead);
 
   // iTunes Search identifies only the first artist even when artistName lists
   // a duet. Verify the specific co-artist through the recording's public credits.
@@ -88,8 +89,9 @@ export async function searchApplePortrait(name, librarySongs) {
     const picture = await exactCatalogueArtist(creditedName, regionalStore).catch(() => '');
     if (picture) return picture;
   }
-  return artistPhoto(artistFromMultipleRecordings(matched.filter(item => item.direct)
-    .map(item => ({ artist: appleArtist(item), title: item.title }))));
+  const verified = artistFromMultipleRecordings(matched.filter(item => item.direct)
+    .map(item => ({ artist: appleArtist(item), title: item.title })));
+  return directArtistPhoto(verified, matched, lead);
 }
 
 async function exactCatalogueArtist(name, country) {
@@ -148,4 +150,18 @@ async function artistPhoto(artist) {
     ? profile.profile.slice(appleMusic.length)
     : `/${artist.country}/artist/${artist.id}`;
   return applePortraitUrl(await applePage(path));
+}
+
+async function directArtistPhoto(artist, matches, name) {
+  if (!artist) return '';
+  const photo = await artistPhoto(artist).catch(() => '');
+  if (photo) return photo;
+  const tracks = matches.filter(item => item.direct && item.track.artistId === artist.id);
+  const proof = tracks.map(({ track }) => ({
+    title: track.trackName, album: track.collectionName,
+    artist: track.artistName, duration: track.trackTimeMillis / 1000,
+  }));
+  const canonicalName = tracks.map(({ track }) => primaryCredit(track.artistName))
+    .find(credit => artistNameKey(credit) === artistNameKey(name));
+  return canonicalName ? findSpotifyPortrait(artist.id, canonicalName, proof) : '';
 }
