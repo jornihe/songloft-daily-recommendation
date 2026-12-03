@@ -69,6 +69,19 @@ async function catalogueProfile(name, recordings) {
   return profiles.values().next().value;
 }
 
+async function linkedProfile(appleId) {
+  const query = 'PREFIX wdt: <http://www.wikidata.org/prop/direct/> SELECT DISTINCT ?spotify WHERE {' +
+    ' ?artist wdt:P2850 "' + appleId + '"; wdt:P1902 ?spotify. } LIMIT 2';
+  const response = await fetch('https://query.wikidata.org/sparql?format=json&query=' + encodeURIComponent(query), {
+    headers: { ...headers, 'X-Fetch-Timeout-Ms': '1400' },
+  });
+  if (!response.ok) return '';
+  const data = await response.json();
+  const ids = new Set((data.results?.bindings ?? []).map(row => row.spotify?.value)
+    .filter(id => typeof id === 'string' && /^[a-z0-9]{22}$/i.test(id)));
+  return ids.size === 1 ? 'https://open.spotify.com/artist/' + ids.values().next().value : '';
+}
+
 async function spotifyPhoto(name, page) {
   if (!page) return '';
   const response = await fetch('https://open.spotify.com/oembed?url=' + encodeURIComponent(page), { headers });
@@ -89,7 +102,7 @@ export async function findSpotifyPortrait(appleId, name, recordings) {
   if (lookupInProgress || nextMusicBrainzRequest > Date.now()) return '';
   lookupInProgress = true;
   try {
-    const page = await catalogueProfile(name, proof);
+    const page = await linkedProfile(appleId).catch(() => '') || await catalogueProfile(name, proof);
     const url = await spotifyPhoto(name, page);
     if (cache.size >= 128) cache.delete(cache.keys().next().value);
     cache.set(appleId, { url, until: Date.now() + (url ? 21600000 : 900000) });
