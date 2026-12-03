@@ -130,6 +130,18 @@ export async function searchSongs(keyword, session) {
   return trackList(data.result.songs || [], 24);
 }
 
+export async function searchArtistPortrait(name, session) {
+  const data = await post('/api/cloudsearch/pc', {
+    s: name, type: 100, limit: 10, offset: 0, total: true,
+  }, session, [200], 4500);
+  const normalized = name.normalize('NFKC').toLowerCase();
+  const artists = Array.isArray(data.result?.artists) ? data.result.artists : [];
+  const matches = artists.filter(artist => typeof artist?.name === 'string' &&
+    artist.name.trim().normalize('NFKC').toLowerCase() === normalized);
+  if (matches.length !== 1) return '';
+  return musicUrl(matches[0].picUrl) || musicUrl(matches[0].img1v1Url);
+}
+
 export async function accountPlaylists(session) {
   const account = await post('/api/nuser/account/get', {}, session);
   const uid = Number(account.profile?.userId || account.account?.id);

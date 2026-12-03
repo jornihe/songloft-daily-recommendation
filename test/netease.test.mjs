@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { audioUrls, accountPlaylists, personalRadio, playlistTracks, readSessionCookies, searchSongs, verifiedAudio } from '../src/netease.mjs';
+import { audioUrls, accountPlaylists, personalRadio, playlistTracks, readSessionCookies, searchArtistPortrait, searchSongs, verifiedAudio } from '../src/netease.mjs';
 import { voiceSongMatches } from '../src/voice-search.mjs';
 
 test('save only the recognized session cookies and respect revocation', () => {
@@ -38,6 +38,21 @@ test('search uses the logged-in session and normalizes song metadata', async t =
   assert.deepEqual(songs, [
     { id: 12, title: '南风', artist: '陈升', album: '夏', duration: 367, cover: '', vip: true },
   ]);
+});
+
+test('artist portraits use the exact artist result and reject ambiguous names', async t => {
+  t.mock.method(globalThis, 'fetch', async () => Response.json({
+    code: 200, result: { artists: [
+      { name: '李宗盛演唱会', picUrl: 'https://p1.music.126.net/other.jpg' },
+      { name: '李宗盛', picUrl: 'http://p1.music.126.net/artist.jpg' },
+      { name: '同名歌手', picUrl: 'https://p1.music.126.net/a.jpg' },
+      { name: '同名歌手', picUrl: 'https://p1.music.126.net/b.jpg' },
+    ] },
+  }));
+  const session = { deviceId: 'test', cookies: {} };
+  assert.equal(await searchArtistPortrait('李宗盛', session), 'https://p1.music.126.net/artist.jpg');
+  assert.equal(await searchArtistPortrait('同名歌手', session), '');
+  assert.equal(await searchArtistPortrait('未收录', session), '');
 });
 
 test('audio selection keeps the best full stream returned for each track', async t => {

@@ -2,7 +2,7 @@ import {
   chooseSongs, isDailyCommand, PLAYLIST_NAME, PLAY_PHRASE, recommendationDay, SIZE,
 } from './selection.mjs';
 import {
-  cloudStatus, filterPlayableTracks, findCloudVoiceSong, initCloud, listCloudPlaylists, loadCloudPlaylist,
+  artistPortraits, cloudStatus, filterPlayableTracks, findCloudVoiceSong, initCloud, listCloudPlaylists, loadCloudPlaylist,
   listRadioSongs, maintainCloud, nextRadioSong, pollCloudLogin, prepareCloud,
   resolveCloudUrl, resolveSearchStream, resolveSearchStreams, resolveSearchUrl, searchCloud,
   startCloudLogin, withCloudDeadline,
@@ -732,6 +732,14 @@ globalThis.onHTTPRequest = async request => {
       }
       const songIds = tracks.length ? await saveAccountTracks(tracks) : [];
       return reply({ songIds: songIds.filter(id => !blocked.has(id)) });
+    }
+    if (request.path === '/music-source/artist-portraits' && request.method === 'POST') {
+      const names = parseSearchRequest(request.body)?.names;
+      if (!Array.isArray(names) || names.length > 6 ||
+          !names.every(name => typeof name === 'string' && name.trim() && name.length <= 100)) {
+        return reply({ error: 'invalid_artist_names' }, 400);
+      }
+      return reply({ portraits: await artistPortraits([...new Set(names.map(name => name.trim()))]) });
     }
     if (request.path === '/netease/radio/play' && request.method === 'POST') {
       const input = request.body ? parseSearchRequest(request.body) : {};

@@ -1,5 +1,5 @@
 import { audioUrls, beginLogin, checkLogin, createDeviceId, dailySongs, NeteaseError,
-  accountPlaylists, personalRadio, playlistTracks, searchSongs } from './netease.mjs';
+  accountPlaylists, personalRadio, playlistTracks, searchArtistPortrait, searchSongs } from './netease.mjs';
 import { recommendationDay } from './selection.mjs';
 import { voiceSongMatches } from './voice-search.mjs';
 
@@ -230,6 +230,16 @@ export async function searchCloud(keyword: string) {
   const songs = await searchSongs(keyword, active);
   if (session !== active || !active.cookies.MUSIC_U) throw new NeteaseError('login_required');
   return songs;
+}
+
+export async function artistPortraits(names: string[]) {
+  const active = requireSession();
+  const results = await Promise.allSettled(names.map(async name => ({
+    name,
+    url: await searchArtistPortrait(name, { ...active, cookies: { ...active.cookies } }),
+  })));
+  if (session !== active) throw new NeteaseError('login_required');
+  return results.flatMap(result => result.status === 'fulfilled' && result.value.url ? [result.value] : []);
 }
 
 export async function listCloudPlaylists(force = false) {
