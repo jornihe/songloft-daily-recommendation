@@ -3,7 +3,7 @@ import { artistNameKey, durationsMatch, hasArtistCredit, recordingMatches } from
 const musicBrainz = 'https://musicbrainz.org/ws/2';
 const headers = {
   Accept: 'application/json',
-  'User-Agent': 'SongLoftArtistPortraits/1.0 (https://github.com/jornihe/songloft-daily-recommendation)',
+  'User-Agent': 'SongLoftArtistPortraits/1.0 (https://github.com/jornihe/songloft-netease-music)',
   'X-Fetch-Timeout-Ms': '1800',
 };
 const mbid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;

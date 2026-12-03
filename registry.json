@@ -1,6 +1,6 @@
 {
   "name": "jornihe 的 SongLoft 插件",
   "plugins": [
-    "https://raw.githubusercontent.com/jornihe/songloft-daily-recommendation/main/plugin.json"
+    "https://raw.githubusercontent.com/jornihe/songloft-netease-music/main/plugin.json"
   ]
 }
