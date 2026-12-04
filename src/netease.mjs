@@ -5,7 +5,7 @@ import {
   artistFromMultipleRecordings, artistNameKey, durationsMatch, primaryCredit, recordingMatches,
   recordingSamples, titlesMatch, uniqueArtist,
 } from './artist-identity.mjs';
-import { searchApplePortrait } from './apple-portrait.mjs';
+import { searchApplePortrait, verifiedApplePortrait } from './apple-portrait.mjs';
 
 const WEB_ORIGIN = 'https://music.163.com';
 const API_ORIGIN = 'https://interfacepc.music.163.com';
@@ -246,6 +246,8 @@ export async function searchArtistPortrait(name, session, lookupSongs = async ()
   if (leadKey === '张玮玮') return zhangWeiweiPortrait;
   if (miserableFaithNames.has(leadKey)) return miserableFaithPortrait;
 
+  const knownPortrait = await verifiedApplePortrait(lead);
+  if (knownPortrait) return knownPortrait;
   const librarySongs = await lookupSongs(name);
   const verified = verifiedRecordingPortraits.get(leadKey);
   if (verified && librarySongs.some(song =>

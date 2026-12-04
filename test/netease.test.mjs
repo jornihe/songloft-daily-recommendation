@@ -213,6 +213,45 @@ test('confirmed Bobby Chen aliases prefer Apple Music and use the verified Spoti
   assert.equal(await searchArtistPortrait('Miserable Faith', publicSession), band);
 });
 
+test('Sakamoto credits use the verified Apple Music artist even without local recordings', async t => {
+  let artistPageAvailable = true;
+  const mock = t.mock.method(globalThis, 'fetch', async url => {
+    assert.equal(url, 'https://music.apple.com/jp/artist/271593168');
+    return artistPageAvailable ? new Response(artistMeta()) : new Response('', { status: 503 });
+  });
+  const lookup = async () => assert.fail('A confirmed Apple artist ID needs no local recording match');
+  const credits = ['坂本龙一', '坂本龍一', 'Ryuichi Sakamoto', 'Sakamoto Ryūichi', '坂本龍一（Ryuichi Sakamoto）'];
+  for (const credit of credits) {
+    assert.equal(artistCreditKey(credit), '坂本龙一');
+    assert.equal(await searchArtistPortrait(credit, publicSession, lookup), appleArt + '/400x400bb.jpg');
+  }
+  assert.notEqual(artistCreditKey('坂本龍一 (Live Version)'), '坂本龙一');
+  assert.notEqual(artistCreditKey('坂本龍一 (Sora Tanaka)'), '坂本龙一');
+  artistPageAvailable = false;
+  assert.match(await searchArtistPortrait('坂本龙一', publicSession, lookup), /886d1838-bd6b-78a1-1def-ee2bebd92e27/);
+  assert.equal(mock.mock.callCount(), credits.length + 1);
+});
+
+test('bilingual library credits can match a recording published with its Romanized artist name', async t => {
+  const profile = 'https://music.apple.com/us/artist/203';
+  let album = 'Night Study';
+  t.mock.method(globalThis, 'fetch', async url => {
+    if (url.startsWith('https://itunes.apple.com/search?')) {
+      assert.equal(new URL(url).searchParams.get('term'), 'Sketch No. 4 Haru Mori');
+      return Response.json({ results: [{
+        artistId: 203, artistName: 'Haru Mori', trackName: 'Sketch No. 4',
+        collectionName: album, artistViewUrl: profile,
+      }] });
+    }
+    assert.equal(url, profile);
+    return new Response(artistMeta());
+  });
+  const tracks = [{ title: 'Sketch No. 4', album: 'Night Study' }];
+  assert.equal(await searchApplePortrait('森 春（Haru Mori）', tracks), appleArt + '/400x400bb.jpg');
+  album = 'Unrelated Recording';
+  assert.equal(await searchApplePortrait('森 春（Haru Mori）', tracks), '');
+});
+
 test('Li Zhi profile fallback requires a matching recording', async t => {
   t.mock.method(globalThis, 'fetch', async () => Response.json({ code: 200, result: {} }));
   const disc = async () => [{ title: '黑色信封', album: '被禁忌的游戏（部分曲目）' }];

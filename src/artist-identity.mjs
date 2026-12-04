@@ -17,15 +17,38 @@ const knownArtists = new Map([
   ['ayugo huang', '黄连煜'],
   ['黄连熤', '黄连煜'],
   ['黃連熤', '黄连煜'],
+  ['ryuichi sakamoto', '坂本龙一'],
+  ['ryūichi sakamoto', '坂本龙一'],
+  ['sakamoto ryuichi', '坂本龙一'],
+  ['sakamoto ryūichi', '坂本龙一'],
 ]);
 const joinedCredits = new Map([
   ['张玮玮和郭龙', ['张玮玮', '郭龙']],
 ]);
 
-export function artistNameKey(name) {
-  if (typeof name !== 'string') return '';
+function soloNameKey(name) {
   const key = name.normalize('NFKC').trim().toLowerCase().replace(/\s+/g, ' ');
   return bobbyChenNames.has(key) ? 'bobby chen' : knownArtists.get(key) ?? toSimplified(key);
+}
+
+/** Alternate search terms from a bilingual credit; recordings still have to match. */
+export function bilingualArtistNames(name) {
+  const match = name.normalize('NFKC').trim().match(
+    /^([\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}々・·\s]+?)\s*\(([\p{Script=Latin}\p{Mark}.'’ -]+)\)$/u,
+  );
+  if (!match) return [];
+  const native = match[1].trim();
+  const romanized = match[2].trim();
+  if (!native || !/\p{Script=Latin}.*\s+.*\p{Script=Latin}/u.test(romanized) ||
+      /\b(?:feat|ft|featuring|and|with|vs|live|remix|version|tribute|cover|edit|mix|x)\b/i.test(romanized)) return [];
+  return [native, romanized];
+}
+
+export function artistNameKey(name) {
+  if (typeof name !== 'string') return '';
+  const [native, romanized] = bilingualArtistNames(name);
+  if (native && soloNameKey(native) === soloNameKey(romanized)) return soloNameKey(native);
+  return soloNameKey(name);
 }
 
 function splitArtistCredit(name) {

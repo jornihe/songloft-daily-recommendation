@@ -1,5 +1,5 @@
 import {
-  artistFromMultipleRecordings, artistNameKey, durationsMatch, hasArtistCredit, primaryCredit,
+  artistFromMultipleRecordings, artistNameKey, bilingualArtistNames, durationsMatch, hasArtistCredit, primaryCredit,
   recordingMatches, recordingSamples, titlesMatch, uniqueArtist,
 } from './artist-identity.mjs';
 import { findSpotifyPortrait } from './spotify-portrait.mjs';
@@ -11,6 +11,13 @@ const pageOptions = {
   headers: { Accept: 'text/html', 'X-Fetch-Timeout-Ms': '3000', 'X-Fetch-No-Redirect': '1' },
 };
 let regionalStore = '';
+const verifiedArtistProfiles = new Map([
+  ['坂本龙一', {
+    id: 271593168,
+    country: 'jp',
+    fallback: 'https://is1-ssl.mzstatic.com/image/thumb/Features126/v4/88/6d/18/886d1838-bd6b-78a1-1def-ee2bebd92e27/tns.culwksry.png/400x400bb.jpg',
+  }],
+]);
 
 async function applePage(path) {
   const canonical = path.match(/^\/([a-z]{2})\/(song|artist)\/(?:[^/?#]+\/)?(\d+)$/i);
@@ -41,12 +48,20 @@ export function applePortraitUrl(html) {
   return artwork ? artwork[1] + '/400x400bb.jpg' : '';
 }
 
+export async function verifiedApplePortrait(name) {
+  const artist = verifiedArtistProfiles.get(artistNameKey(name));
+  if (!artist) return '';
+  return await artistPhoto(artist).catch(() => '') || artist.fallback;
+}
+
 export async function searchApplePortrait(name, librarySongs) {
   const lead = primaryCredit(name);
-  const candidates = [name, lead];
+  const alternate = bilingualArtistNames(lead);
+  const candidates = [...new Set([name, lead, ...alternate])];
   const lookups = await Promise.allSettled(recordingSamples(librarySongs).map(async song => {
-    const country = /\p{Script=Han}/u.test(song.title + lead) ? 'tw' : 'us';
-    const term = encodeURIComponent(song.title + ' ' + name);
+    const catalogueName = alternate[/\p{Script=Han}/u.test(song.title) ? 0 : 1] ?? name;
+    const country = /\p{Script=Han}/u.test(song.title + (alternate.length ? catalogueName : lead)) ? 'tw' : 'us';
+    const term = encodeURIComponent(song.title + ' ' + catalogueName);
     const url = `https://itunes.apple.com/search?term=${term}&media=music&entity=song&country=${country}&limit=12`;
     const response = await fetch(url, { headers: publicHeaders });
     if (!response.ok) return [];
@@ -70,7 +85,7 @@ export async function searchApplePortrait(name, librarySongs) {
   const matched = fulfilledValues(lookups);
   const exact = matched.filter(item => item.exact);
   const direct = exact.filter(item => item.direct).map(appleArtist);
-  if (direct.length) return directArtistPhoto(uniqueArtist(direct), matched, lead);
+  if (direct.length) return directArtistPhoto(uniqueArtist(direct), matched, candidates);
 
   // iTunes Search identifies only the first artist even when artistName lists
   // a duet. Verify the specific co-artist through the recording's public credits.
@@ -91,7 +106,7 @@ export async function searchApplePortrait(name, librarySongs) {
   }
   const verified = artistFromMultipleRecordings(matched.filter(item => item.direct)
     .map(item => ({ artist: appleArtist(item), title: item.title })));
-  return directArtistPhoto(verified, matched, lead);
+  return directArtistPhoto(verified, matched, candidates);
 }
 
 async function exactCatalogueArtist(name, country) {
@@ -152,7 +167,7 @@ async function artistPhoto(artist) {
   return applePortraitUrl(await applePage(path));
 }
 
-async function directArtistPhoto(artist, matches, name) {
+async function directArtistPhoto(artist, matches, names) {
   if (!artist) return '';
   const photo = await artistPhoto(artist).catch(() => '');
   if (photo) return photo;
@@ -161,7 +176,8 @@ async function directArtistPhoto(artist, matches, name) {
     title: track.trackName, album: track.collectionName,
     artist: track.artistName, duration: track.trackTimeMillis / 1000,
   }));
+  const aliasKeys = new Set(names.map(artistNameKey));
   const canonicalName = tracks.map(({ track }) => primaryCredit(track.artistName))
-    .find(credit => artistNameKey(credit) === artistNameKey(name));
+    .find(credit => aliasKeys.has(artistNameKey(credit)));
   return canonicalName ? findSpotifyPortrait(artist.id, canonicalName, proof) : '';
 }
