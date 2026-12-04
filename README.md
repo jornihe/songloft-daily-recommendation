@@ -11,6 +11,26 @@
 - **桌面艺人头像**。用曲名、发行信息和演唱署名匹配艺人资料，也处理合唱、客串和简繁别名。优先获取 Apple Music 肖像，核实身份后可用 Spotify 肖像补充。
 - **本地推荐歌单**。每天北京时间 06:00 左右更新，参考收藏和近期播放记录选出最多 30 首。
 
+## 界面预览
+
+下图使用示例曲目和歌单。
+
+**每日推荐** · 浏览当天的推荐，从任意一首开始播放。
+
+![网易云音乐插件的每日推荐界面](docs/screenshots/daily-recommendations.webp)
+
+**网易云搜歌** · 按歌名或歌手搜索，选择本地播放或音箱播放。
+
+![按歌手搜索并展开结果的界面](docs/screenshots/track-search.webp)
+
+**我的歌单** · 切换已同步的个人歌单，浏览其中的曲目。
+
+![个人歌单选择和曲目列表](docs/screenshots/personal-playlist.webp)
+
+**私人漫游** · 看接下来会播放哪些歌，也可以从列表中选一首开始。
+
+![私人漫游推荐曲目列表](docs/screenshots/personal-radio.webp)
+
 ## 安装与使用
 
 1. 使用 SongLoft **2.13.13 或以上版本**。在支持 GitHub 发现的客户端中搜索「网易云音乐」，或下载 `songloft-netease-music.jsplugin.zip` 后在插件管理中上传。[下载页](https://github.com/jornihe/songloft-netease-music/releases/latest)
